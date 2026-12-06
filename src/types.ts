@@ -78,7 +78,7 @@ export interface City {
   notes?: string;
 }
 
-/** A part of a city: an arrondissement, a quarter, a borough… */
+/** A part of a city plan: a quarter, an arrondissement, or a whole town taken into the city. */
 export interface District {
   id: string;
   name: string;
@@ -90,8 +90,12 @@ export interface District {
   /** km² */
   area: number;
   notes?: string;
-  /** The real area it was made from (see io/osm). */
+  /** The real area it was made from (an OpenStreetMap id, see io/osm). */
   src?: string;
+  /** OpenStreetMap admin level of that area: 8 for a town, 9–10 for its parts. */
+  level?: number;
+  /** The people it brought to the city when it joined it (a town taken in while growing the city): they leave with it. */
+  joined?: number;
 }
 
 export type TransitMode = 'metro' | 'tram' | 'train' | 'bus';
@@ -112,15 +116,24 @@ export interface TransitLine {
   stops: string[];
   /** A circle line: after its last stop it runs on to the first. */
   loop?: boolean;
+  /** Kept in the plan but not drawn on the map. */
+  hidden?: boolean;
+  /** The real line it was brought in from (an OpenStreetMap id). */
+  src?: string;
 }
 
-/** A city seen up close: its districts and its transit network. */
+/**
+ * A city drawn up close, right on the world map when zoomed in: the towns and quarters it is made
+ * of, and its transit network. Only the cities given a plan have one.
+ */
 export interface CityPlan {
-  /** What its districts are called: "Arrondissement", "Quartier", "Borough"… */
-  unit?: string;
   districts: Record<string, District>;
   stations: Record<string, Station>;
   lines: Record<string, TransitLine>;
+  /** What its quarters are called: "Arrondissement", "Quartier", "Borough"… */
+  unit?: string;
+  /** Kept, but not drawn on the map. */
+  hidden?: boolean;
 }
 
 export interface WaterLabel {
@@ -209,8 +222,8 @@ export interface WorldDoc {
   overlays?: string[];
   /** Chapters of the world's history, to look back at, replay or return to. */
   timeline?: Era[];
-  /** City id → its districts and transit network. */
-  plans?: Record<number, CityPlan>;
+  /** City id → its plan (quarters and transit), for the cities given one. */
+  cityPlans?: Record<number, CityPlan>;
   view?: ViewState;
 }
 
@@ -231,5 +244,5 @@ export interface Patch {
   alliances?: Record<string, Alliance | null>;
   marks?: Record<string, Mark | null>;
   timeline?: Record<string, Era | null>;
-  plans?: Record<number, CityPlan | null>;
+  cityPlans?: Record<number, CityPlan | null>;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type HTMLAttributes, type RefObject } from 'react';
 import { MapController, setMapCtl, mapCtl } from '../map/controller';
 import {
   useWorld,
@@ -37,8 +37,10 @@ import { DataLayers, FindReplaceWindow, StatsWindow, ThematicLegend, ThematicPic
 import { PosterDialog } from './PosterDialog';
 import { markNoun } from '../world/edits';
 import { pathLength, ringArea } from '../geo/measure';
-import { CityEditor } from './CityEditor';
-import { openCity } from '../world/city';
+import { PlanChip, PlanEditBar, planBack, planSelView } from './CityPlan';
+import { MODES, districtTitle } from '../world/city';
+import { flyToPlan, startPlan } from '../world/planActions';
+import { bbox, labelPoint } from '../geo/engine';
 import { Compass, SpaceBackdrop } from './Sky';
 import { BootGlobe, HANDOFF_MS } from './BootGlobe';
 import { AtmosphereHalo, ClimateLegend, PaperOverlay, SeaLevelControl } from './MapExtras';
@@ -78,6 +80,8 @@ export function Editor({ onHome }: { onHome: () => void }) {
           <ThematicLegend />
           <SnapCard />
           <BrushCursor />
+          <PlanFloat />
+          <PlanBar />
         </>
       )}
       <HoverTip />
@@ -92,7 +96,6 @@ export function Editor({ onHome }: { onHome: () => void }) {
       <FlagGallery />
       <FlagLightbox />
       <FlagMaker />
-      <CityEditor />
     </div>
   );
 }
@@ -453,7 +456,7 @@ function TopBar({ onHome }: { onHome: () => void }) {
           </div>
         )}
       </div>
-      <div className="menu-wrap" ref={menuRef}>
+      <div className="menu-wrap hide-phone" ref={menuRef}>
         <button className={'icon-btn' + (menu ? ' on' : '')} onClick={() => setMenu(!menu)} title="Save & share: .map file, picture, poster">
           <Icon name="download" />
         </button>
@@ -656,6 +659,7 @@ function ShortcutsHelp() {
 
 function Search() {
   const doc = useWorld((s) => s.doc);
+  const mobile = useMobile();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -674,13 +678,23 @@ function Search() {
     if (!doc || ql.length < 2) return [];
     const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
     const qn = norm(ql);
-    const out: { kind: 'country' | 'region' | 'city'; id: string | number; name: string; sub: string }[] = [];
+    const out: { kind: 'country' | 'region' | 'city' | 'district' | 'station' | 'line'; id: string | number; name: string; sub: string; city?: number; color?: string }[] = [];
     for (const c of Object.values(doc.countries)) if (norm(c.name).includes(qn) || c.cid.toLowerCase() === ql) out.push({ kind: 'country', id: c.cid, name: c.name, sub: 'Country' });
     for (const c of Object.values(doc.cities)) if (norm(c.name).includes(qn)) out.push({ kind: 'city', id: c.id, name: c.name, sub: c.capital ? 'Capital' : 'City' });
     for (const r of Object.values(doc.regions))
       if (norm(r.name).includes(qn)) out.push({ kind: 'region', id: r.id, name: r.name, sub: doc.countries[r.cid]?.name ?? 'Unclaimed' });
+    // The parts of the city plans: quarters, stations and lines.
+    for (const [cid, plan] of Object.entries(doc.cityPlans ?? {})) {
+      const city = doc.cities[+cid];
+      if (!city) continue;
+      for (const d of Object.values(plan.districts))
+        if (norm(d.name).includes(qn)) out.push({ kind: 'district', id: d.id, city: city.id, name: districtTitle(d), sub: `Quarter · ${city.name}`, color: d.color });
+      for (const st of Object.values(plan.stations)) if (norm(st.name).includes(qn)) out.push({ kind: 'station', id: st.id, city: city.id, name: st.name, sub: `Station · ${city.name}` });
+      for (const l of Object.values(plan.lines))
+        if (norm(l.name).includes(qn)) out.push({ kind: 'line', id: l.id, city: city.id, name: l.name, sub: `${MODES[l.mode].label} · ${city.name}`, color: l.color });
+    }
     const starts = (n: string) => (norm(n).startsWith(qn) ? 0 : 1);
-    const kindRank = { country: 0, city: 1, region: 2 };
+    const kindRank = { country: 0, city: 1, region: 2, district: 3, line: 4, station: 5 };
     return out.sort((a, b) => starts(a.name) - starts(b.name) || kindRank[a.kind] - kindRank[b.kind]).slice(0, 12);
   }, [q, doc]);
 
@@ -693,6 +707,28 @@ function Search() {
       const c = doc.cities[r.id as number];
       select({ city: c.id });
       mapCtl?.flyTo([c.lng, c.lat], 6.5);
+    } else if (r.city != null) {
+      // A part of a city plan: shown zoomed in, where the plan is drawn.
+      const plan = doc.cityPlans?.[r.city];
+      const id = r.id as string;
+      let at: LngLat | null = null;
+      if (r.kind === 'district' && plan?.districts[id]) {
+        const g = plan.districts[id].geom;
+        at = labelPoint(g);
+        mapCtl?.fitBox(bbox(g), { minZoom: 11, maxZoom: 14 });
+      } else if (r.kind === 'station' && plan?.stations[id]) {
+        const st = plan.stations[id];
+        at = [st.lng, st.lat];
+        mapCtl?.flyTo(at, 14);
+      } else if (r.kind === 'line' && plan?.lines[id]) {
+        const pts = plan.lines[id].stops.map((s) => plan.stations[s]).filter(Boolean);
+        if (pts.length) {
+          at = [pts[Math.floor(pts.length / 2)].lng, pts[Math.floor(pts.length / 2)].lat];
+          mapCtl?.fitBox([Math.min(...pts.map((p) => p.lng)), Math.min(...pts.map((p) => p.lat)), Math.max(...pts.map((p) => p.lng)), Math.max(...pts.map((p) => p.lat))], { minZoom: 10.5, maxZoom: 14 });
+        }
+      }
+      select({});
+      useWorld.setState({ planSel: { city: r.city, kind: r.kind as 'district' | 'station' | 'line', id, at: at ?? undefined } });
     } else {
       const reg = doc.regions[r.id as number];
       select({ cid: reg.cid || null, regions: [reg.id] });
@@ -708,7 +744,7 @@ function Search() {
       <Icon name="search" size={16} />
       <input
         ref={inputRef}
-        placeholder="Search countries, regions, cities…  (Ctrl+K)"
+        placeholder={mobile ? 'Search' : 'Search places, quarters, lines…  (Ctrl+K)'}
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
@@ -726,7 +762,13 @@ function Search() {
         <div className="search-results glass">
           {results.map((r) => (
             <button key={`${r.kind}:${r.id}`} onMouseDown={(e) => e.preventDefault()} onClick={() => go(r)}>
-              {r.kind === 'country' ? <Flag country={doc!.countries[r.id as string]} size={14} /> : <Icon name={r.kind === 'city' ? 'city' : 'flat'} size={14} />}
+              {r.kind === 'country' ? (
+                <Flag country={doc!.countries[r.id as string]} size={14} />
+              ) : r.color ? (
+                <span className={'search-dot' + (r.kind === 'line' ? ' line' : '')} style={{ background: r.color }} />
+              ) : (
+                <Icon name={r.kind === 'city' ? 'city' : r.kind === 'station' ? 'train' : 'flat'} size={14} />
+              )}
               <span className="grow">{r.name}</span>
               <small>{r.sub}</small>
             </button>
@@ -1018,11 +1060,21 @@ const PHONE_MORE: [string, { id: string; label: string; icon: IconName; run: () 
     ],
   ],
   [
-    'View',
+    'Map',
     [
+      { id: 'look', label: 'Look & layers', icon: 'palette', run: () => openMapPanel('style') },
       { id: 'globe', label: 'Globe', icon: 'globe', run: () => useWorld.setState((s) => ({ globe: !s.globe })) },
       { id: 'data', label: 'Real-world data', icon: 'database', run: () => openMapPanel('data') },
       { id: 'zen', label: 'Hide the tools', icon: 'eyeOff', run: enterZen },
+    ],
+  ],
+  [
+    'Save & share',
+    [
+      { id: 'map', label: 'World file (.map)', icon: 'file', run: () => void exportWorld('map') },
+      { id: 'png', label: 'Picture', icon: 'camera', run: () => void exportWorld('png') },
+      { id: 'poster', label: 'Poster', icon: 'frame', run: () => useWorld.setState({ posterOpen: true }) },
+      { id: 'geojson', label: 'Regions (.geojson)', icon: 'globe', run: () => void exportWorld('geojson') },
     ],
   ],
 ];
@@ -1035,9 +1087,10 @@ function PhoneDock() {
   const tool = useWorld((s) => s.tool);
   const multi = useWorld((s) => s.multiSelect);
   const worldOpen = useWorld((s) => s.worldOpen);
-  const sheet = useWorld((s) => s.worldOpen || (s.detailsOpen && !!(s.selection.cid || s.selection.regions.length || s.selection.city != null || s.markSel)));
-  const layersOpen = useWorld((s) => s.layersOpen);
+  const sheet = useWorld((s) => s.worldOpen || (s.detailsOpen && !!(s.selection.cid || s.selection.regions.length || s.selection.city != null || s.markSel || s.planSel)));
   const snapping = useWorld((s) => !!s.snap);
+  // Working on a city plan: its own bar takes the place of the tool options.
+  const planning = useWorld((s) => !!s.planEdit);
   const globe = useWorld((s) => s.globe);
   const [more, setMore] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -1069,7 +1122,7 @@ function PhoneDock() {
           ))}
         </div>
       )}
-      {!more && !sheet && !snapping && (
+      {!more && !sheet && !snapping && !planning && (
         <div className="phone-opts">
           {tool === 'paint' && <PhoneBrush />}
           {tool === 'select' && (
@@ -1095,23 +1148,17 @@ function PhoneDock() {
         <span className="phonebar-sep" />
         <button
           className={'icon-btn' + (worldOpen ? ' on' : '')}
-          onClick={() => useWorld.setState({ worldOpen: !worldOpen, detailsOpen: false, layersOpen: false })}
+          onClick={() => {
+            setMore(false);
+            useWorld.setState({ worldOpen: !worldOpen, detailsOpen: false, layersOpen: false });
+          }}
           title="World overview"
           aria-label="World overview"
         >
           <Icon name="list" />
         </button>
-        <button
-          className={'icon-btn' + (layersOpen ? ' on' : '')}
-          data-keep-open
-          onClick={() => useWorld.setState({ layersOpen: !layersOpen })}
-          title="Map style & layers"
-          aria-label="Map style & layers"
-        >
-          <Icon name="layers" />
-        </button>
         <div className="menu-wrap" ref={moreRef}>
-          <button className={'icon-btn' + (more ? ' on' : '')} onClick={() => setMore(!more)} title="More: statistics, flags, tools…" aria-label="More">
+          <button className={'icon-btn' + (more ? ' on' : '')} onClick={() => setMore(!more)} title="More: statistics, tools, map, save & share" aria-label="More">
             <Icon name="more" />
           </button>
         </div>
@@ -1231,18 +1278,32 @@ function toggleNatural() {
 // ── Inspector ────────────────────────────────────────────────────────────────
 
 
+/** The bar shown while a city plan is worked on right on the map. */
+function PlanBar() {
+  return <PlanEditBar mobile={useMobile()} />;
+}
+
+/** The chip of the city plan in view. */
+function PlanFloat() {
+  return <PlanChip mobile={useMobile()} />;
+}
+
 /** What the selection is, for the bubble and the details window. */
 function useSelectionView() {
   const sel = useWorld((s) => s.selection);
   const doc = useWorld((s) => s.doc)!;
   const markSel = useWorld((s) => s.markSel);
+  const planSel = useWorld((s) => s.planSel);
   const agg = countryAggregates(doc);
+  // A quarter, line or station of a city plan, picked on the map.
+  const part = planSel ? planSelView(planSel) : null;
+  if (part) return { ...part, flag: undefined, city: undefined as number | undefined };
   const mark = markSel ? doc.marks?.[markSel] : undefined;
   if (mark) {
     const noun = markNoun(mark);
     const title = mark.type === 'label' ? mark.text : mark.name || noun[0].toUpperCase() + noun.slice(1);
     const anchor: LngLat = mark.type === 'line' ? mark.coords[Math.floor(mark.coords.length / 2)] : [mark.lng, mark.lat];
-    return { key: `mark:${mark.id}`, kind: noun[0].toUpperCase() + noun.slice(1), title, sub: mark.type === 'line' ? DRAW_KINDS.find((k) => k.id === mark.kind)?.label : 'On the map', anchor, body: <MarkPanel id={mark.id} /> };
+    return { key: `mark:${mark.id}`, kind: noun[0].toUpperCase() + noun.slice(1), title, sub: mark.type === 'line' ? DRAW_KINDS.find((k) => k.id === mark.kind)?.label : 'On the map', anchor, body: <MarkPanel id={mark.id} />, color: undefined as string | undefined };
   }
   if (sel.city != null && doc.cities[sel.city]) {
     const c = doc.cities[sel.city];
@@ -1362,12 +1423,22 @@ function SelectionBubble() {
       map.off('resize', place);
     };
   }, [anchor, view?.key]);
-  if (!view || details || (tool !== 'select' && tool !== 'city' && tool !== 'draw')) return null;
+  const editing = useWorld((s) => !!s.planEdit);
+  const planned = useWorld((s) => view?.city != null && !!s.doc?.cityPlans?.[view.city]);
+  if (!view || details || editing || (tool !== 'select' && tool !== 'city' && tool !== 'draw')) return null;
   return (
     <div ref={ref} className="sel-bubble-anchor">
       <div className="sel-bubble glass" key={view.key + (view.sub ?? '')}>
         <button className="sel-bubble-main" onClick={() => useWorld.setState({ detailsOpen: true })} title="Open the details">
-          {view.flag ? <Flag country={view.flag} size={26} /> : <span className="sel-bubble-icon"><Icon name={view.kind === 'City' ? 'city' : 'flat'} size={16} /></span>}
+          {view.flag ? (
+            <Flag country={view.flag} size={26} />
+          ) : view.color ? (
+            <span className="sel-bubble-icon" style={{ background: view.color }} />
+          ) : (
+            <span className="sel-bubble-icon">
+              <Icon name={view.kind === 'City' ? 'city' : 'flat'} size={16} />
+            </span>
+          )}
           <span className="grow">
             <strong>{view.title}</strong>
             {view.sub && <small>{view.sub}</small>}
@@ -1377,15 +1448,19 @@ function SelectionBubble() {
           </span>
         </button>
         {view.city != null && (
-          <button className="sel-bubble-open" onClick={() => openCity(view.city!)} title="Open the city: its districts and transit lines">
-            <Icon name="districts" size={15} /> Open city
+          <button
+            className="sel-bubble-open"
+            onClick={() => (planned ? flyToPlan(view.city!) : void startPlan(view.city!))}
+            title={planned ? 'Zoom in on its plan: quarters and transit lines' : 'Make a plan of the city: its quarters and transit, on the map'}
+          >
+            <Icon name={planned ? 'districts' : 'plus'} size={15} /> Plan
           </button>
         )}
         <button
           className="icon-btn sel-bubble-x"
           onClick={() => {
             select({});
-            useWorld.setState({ markSel: null });
+            useWorld.setState({ markSel: null, planSel: null });
           }}
           title="Close (Esc)"
         >
@@ -1438,9 +1513,11 @@ export function useDockInset(id: string, ref: RefObject<HTMLElement | null>, act
  * Picked from a list or a search: the country's mainland or the regions are framed.
  */
 function focusSelection() {
-  const { selection: sel, doc } = useWorld.getState();
+  const { selection: sel, doc, planSel } = useWorld.getState();
   if (!doc || !mapCtl) return;
-  if (sel.city != null && doc.cities[sel.city]) {
+  if (planSel?.at) {
+    if (!mapCtl.inView([planSel.at])) mapCtl.centerOn(planSel.at);
+  } else if (sel.city != null && doc.cities[sel.city]) {
     const c = doc.cities[sel.city];
     if (!mapCtl.inView([[c.lng, c.lat]])) mapCtl.centerOn([c.lng, c.lat]);
   } else if (sel.anchor) {
@@ -1456,7 +1533,8 @@ function DetailsDock() {
   const mobile = useMobile();
   const ref = useRef<HTMLElement>(null);
   const shown = open && !!view;
-  const [peek, togglePeek] = usePeek(shown);
+  const { size, head } = useSheet(shown, mobile);
+  const peek = size === 'peek';
   useDockInset('details', ref, shown, mobile);
   const key = view?.key;
   useEffect(() => {
@@ -1467,8 +1545,8 @@ function DetailsDock() {
   }, [shown, key]);
   if (!shown || !view) return null;
   return (
-    <aside ref={ref} className={'dock details-dock glass' + (mobile ? ' dock-bottom' : '') + (mobile && peek ? ' peek' : '')}>
-      <div className="dock-head" onClick={mobile ? togglePeek : undefined}>
+    <aside ref={ref} className={'dock details-dock glass' + (mobile ? ' dock-bottom' : '') + (mobile && size !== 'half' ? ' ' + size : '')}>
+      <div className="dock-head" {...head}>
         {mobile && <span className="sheet-handle" aria-hidden />}
         <span className="details-kind">{mobile && peek ? `${view.kind} · ${view.title}` : view.kind}</span>
         <div className="grow" />
@@ -1483,41 +1561,75 @@ function DetailsDock() {
   );
 }
 
+type SheetSize = 'peek' | 'half' | 'full';
+const SHEET_SIZES: SheetSize[] = ['peek', 'half', 'full'];
+
 /**
- * Phones: tapping a sheet's header folds it down to just that header (the map gets the screen
- * back) and tapping again brings it up. Taps on the header's own buttons are left alone.
+ * Phones: a sheet's header is its handle. Dragged up the sheet takes most of the screen, dragged
+ * down it folds to just that header (the map gets the screen back); a tap folds or unfolds it.
+ * The header's own buttons are left alone.
  */
-function usePeek(shown: boolean): [boolean, (e: ReactMouseEvent) => void] {
-  const [peek, setPeek] = useState(false);
+function useSheet(shown: boolean, mobile: boolean): { size: SheetSize; head: HTMLAttributes<HTMLDivElement> } {
+  const [size, setSize] = useState<SheetSize>('half');
+  const drag = useRef<{ y: number; dy: number; el: HTMLElement } | null>(null);
   useEffect(() => {
-    if (!shown) setPeek(false);
+    if (!shown) setSize('half');
   }, [shown]);
-  const toggle = useCallback((e: ReactMouseEvent) => {
-    if ((e.target as Element).closest('button, input, a')) return;
-    setPeek((p) => !p);
-  }, []);
-  return [peek, toggle];
+  if (!mobile) return { size: 'half', head: {} };
+  const end = () => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    d.el.style.transform = '';
+    d.el.style.transition = '';
+    const i = SHEET_SIZES.indexOf(size);
+    if (Math.abs(d.dy) < 8) setSize(size === 'peek' ? 'half' : 'peek');
+    else if (d.dy > 50) setSize(SHEET_SIZES[Math.max(0, i - (d.dy > 240 ? 2 : 1))]);
+    else if (d.dy < -36) setSize(SHEET_SIZES[Math.min(2, i + (d.dy < -240 ? 2 : 1))]);
+  };
+  return {
+    size,
+    head: {
+      onPointerDown: (e) => {
+        if ((e.target as Element).closest('button, input, a, textarea, select')) return;
+        const el = e.currentTarget.closest<HTMLElement>('.dock-bottom');
+        if (!el) return;
+        drag.current = { y: e.clientY, dy: 0, el };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      },
+      onPointerMove: (e) => {
+        const d = drag.current;
+        if (!d) return;
+        d.dy = e.clientY - d.y;
+        // The sheet follows the finger down, and gives a little when pulled up.
+        d.el.style.transition = 'none';
+        d.el.style.transform = `translateY(${d.dy > 0 ? d.dy : d.dy / 5}px)`;
+      },
+      onPointerUp: end,
+      onPointerCancel: end,
+    },
+  };
 }
 
 /** The world overview: a side panel on desktop; on phones a panel opened from a button, so the map gets the whole screen. */
 function Inspector() {
   const doc = useWorld((s) => s.doc)!;
   const mobile = useMobile();
-  const details = useWorld((s) => s.detailsOpen && !!(s.selection.cid || s.selection.regions.length || s.selection.city != null || s.markSel));
+  const details = useWorld((s) => s.detailsOpen && !!(s.selection.cid || s.selection.regions.length || s.selection.city != null || s.markSel || s.planSel));
   const worldOpen = useWorld((s) => s.worldOpen);
   const [collapsed, setCollapsed] = useState(false);
   const ref = useRef<HTMLElement>(null);
   // The details panel takes the same place.
   const shown = !details && (mobile ? worldOpen : true);
-  const [peek, togglePeek] = usePeek(shown);
+  const { size, head } = useSheet(shown, mobile);
   useDockInset('world', ref, shown && !(collapsed && !mobile), mobile);
   const countries = Object.keys(doc.countries).length;
 
   // On phones the bottom bar opens it.
   if (!shown) return null;
   return (
-    <aside ref={ref} className={'inspector dock glass' + (mobile ? ' dock-bottom' : '') + (collapsed && !mobile ? ' collapsed' : '') + (mobile && peek ? ' peek' : '')}>
-      <div className="inspector-head" onClick={mobile ? togglePeek : undefined}>
+    <aside ref={ref} className={'inspector dock glass' + (mobile ? ' dock-bottom' : '') + (collapsed && !mobile ? ' collapsed' : '') + (mobile && size !== 'half' ? ' ' + size : '')}>
+      <div className="inspector-head" {...head}>
         {mobile && <span className="sheet-handle" aria-hidden />}
         <span className="head-icon">
           <Icon name="globe" />
@@ -1568,7 +1680,6 @@ const LAYER_TABS: { id: MapTab; label: string; icon: IconName; items: LayerItem[
       { key: 'flags', label: 'Flags', icon: 'flag', hint: 'Flags beside country names', needs: 'countryLabels' },
       { key: 'curvedLabels', label: 'Curved', icon: 'route', hint: 'Country names bend along the country', needs: 'countryLabels' },
       { key: 'regionLabels', label: 'Regions', icon: 'districts', hint: 'Region names' },
-      { key: 'cities', label: 'Cities', icon: 'city', hint: 'Cities and capitals' },
       { key: 'water', label: 'Seas', icon: 'river', hint: 'Names of seas and lakes' },
     ],
   },
@@ -1593,9 +1704,22 @@ const LAYER_TABS: { id: MapTab; label: string; icon: IconName; items: LayerItem[
       { key: 'shading', label: 'Shading', icon: 'sparkle', hint: 'Light and shadow on the slopes' },
       { key: 'relief', label: 'Relief', icon: 'image', hint: 'Terrain relief picture (Atlas look)' },
       { key: 'terrain', label: '3D', icon: 'island', hint: 'Mountains in 3D (tilt the map)' },
-      { key: 'urban', label: 'Urban', icon: 'city', hint: 'Built-up areas' },
       { key: 'tanaka', label: 'Contours', icon: 'contours', hint: 'Lit contour lines (Tanaka): terraces of light and shadow' },
       { key: 'climate', label: 'Climates', icon: 'sun', hint: 'Climate zones (Köppen): rainforest, desert, steppe, tundra…' },
+    ],
+  },
+  {
+    id: 'city',
+    label: 'Cities',
+    icon: 'city',
+    items: [
+      { key: 'cities', label: 'Cities', icon: 'city', hint: 'Cities and capitals, with their names' },
+      { key: 'urban', label: 'Urban', icon: 'image', hint: 'Built-up areas' },
+      { key: 'cityPlans', label: 'City plans', icon: 'districts', hint: 'The plans of cities, drawn when zoomed in on them' },
+      { key: 'planQuarters', label: 'Quarters', icon: 'districts', hint: 'The quarters of the city plans', needs: 'cityPlans' },
+      { key: 'planTransit', label: 'Transit', icon: 'train', hint: 'Metro, tram, train and bus lines of the city plans', needs: 'cityPlans' },
+      { key: 'planStreets', label: 'Streets', icon: 'route', hint: 'Real streets, rails and water inside the city plans, zoomed in close', needs: 'cityPlans' },
+      { key: 'planDensity', label: 'Density', icon: 'people', hint: 'Quarters coloured by how many people live there per km²', needs: 'planQuarters' },
     ],
   },
   {
@@ -1652,7 +1776,7 @@ function LayersPanel() {
         <button className="icon-btn" onClick={() => useWorld.setState({ globe: !globe })} title={globe ? 'Flat map (G)' : 'Globe (G)'}>
           <Icon name={globe ? 'flat' : 'globe'} />
         </button>
-        <button className="icon-btn" onClick={enterZen} title="Hide the tools, just the map (H)">
+        <button className="icon-btn hide-phone" onClick={enterZen} title="Hide the tools, just the map (H)">
           <Icon name="eyeOff" />
         </button>
       </div>
@@ -1729,6 +1853,7 @@ function LayersPanel() {
             )}
             {tabId === 'sky' && <SeaLevelControl />}
             {tabId === 'land' && layers.climate && <ClimateLegend />}
+            {tabId === 'city' && <p className="hint">Plans show when you zoom in on a city that has one. To make one, pick a city and tap Plan.</p>}
             {tabId === 'data' && <DataLayers />}
           </div>
         </div>
@@ -1744,8 +1869,11 @@ export function useShortcuts() {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
       const k = e.key.toLowerCase();
-      // In a city only saving and undo/redo are shared with the world map; the rest is its own.
-      if (useWorld.getState().cityView != null && !((e.ctrlKey || e.metaKey) && (k === 's' || k === 'z' || k === 'y'))) return;
+      // Working on a city plan: Esc puts the work down (Enter and Backspace belong to the drawing).
+      if (useWorld.getState().planEdit) {
+        if (k === 'escape') planBack();
+        if (!(e.ctrlKey || e.metaKey)) return;
+      }
       if ((e.ctrlKey || e.metaKey) && k === 's') {
         e.preventDefault();
         if (useWorld.getState().doc) flushAutosave().then(() => toast('Saved', 'ok'));
@@ -1798,6 +1926,7 @@ export function useShortcuts() {
         else if (k === 'escape' && useWorld.getState().advancedOpen) useWorld.setState({ advancedOpen: false });
         else if (k === 'escape' && useWorld.getState().galleryOpen) useWorld.setState({ galleryOpen: false });
         else if (k === 'escape' && useWorld.getState().markSel) useWorld.setState({ markSel: null });
+        else if (k === 'escape' && useWorld.getState().planSel) useWorld.setState({ planSel: null });
         else if (k === 'escape' && useWorld.getState().tool !== 'split' && useWorld.getState().tool !== 'draw') {
           if (useWorld.getState().tool !== 'select') setTool('select');
           else select({});

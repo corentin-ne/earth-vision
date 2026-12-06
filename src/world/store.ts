@@ -10,6 +10,7 @@ import type { Smart } from './brush';
 import { rescale } from './stats';
 import { uid } from '../util';
 import { mergeReal, pieceReal, renamed } from './lists';
+import { migrateDoc } from './migrate';
 
 export type Tool = 'select' | 'paint' | 'split' | 'city' | 'draw' | 'measure';
 /** What the Draw tool makes: new land, a kind of line, a name or a pin. */
@@ -22,7 +23,7 @@ export type Thematic =
   | { kind: 'realm' }
   | { kind: 'states' };
 export type MapStyleId = 'political' | 'atlas' | 'plain' | 'night' | 'antique';
-export type MapTab = 'style' | 'names' | 'borders' | 'land' | 'sky' | 'data';
+export type MapTab = 'style' | 'names' | 'borders' | 'land' | 'city' | 'sky' | 'data';
 
 export interface Layers {
   relief: boolean;
@@ -68,6 +69,35 @@ export interface Layers {
   currents: boolean;
   /** Climate zones (Köppen). */
   climate: boolean;
+  /** City plans, drawn on the map when zoomed in on a city that has one. */
+  cityPlans: boolean;
+  /** Their quarters and the towns taken in. */
+  planQuarters: boolean;
+  /** Their transit lines and stations. */
+  planTransit: boolean;
+  /** The real streets inside them (when online). */
+  planStreets: boolean;
+  /** Quarters coloured by how densely they are lived in. */
+  planDensity: boolean;
+}
+
+/** Something of a city plan picked on the map: a quarter, a line or a station. */
+export interface PlanSel {
+  city: number;
+  kind: 'district' | 'line' | 'station';
+  id: string;
+  /** Where the selection bubble points (the tapped spot). */
+  at?: LngLat;
+}
+
+/**
+ * Working on a city plan right on the map: growing it with the towns around (`grow`), drawing a
+ * quarter by hand (`draw`), or placing the stations of a line (`line`).
+ */
+export interface PlanEdit {
+  city: number;
+  mode: 'grow' | 'draw' | 'line';
+  line?: string;
 }
 
 export interface Selection {
@@ -131,7 +161,7 @@ export interface State {
   mapStyle: MapStyleId;
   globe: boolean;
   layers: Layers;
-  toast: { id: number; text: string; kind?: 'error' | 'ok' } | null;
+  toast: { id: number; text: string; kind?: 'error' | 'ok'; action?: ToastAction } | null;
   /** Keyboard shortcuts overlay. */
   help: boolean;
   layersOpen: boolean;
@@ -189,8 +219,10 @@ export interface State {
   era: string | null;
   /** The real world while a chapter is shown; null when `doc` is the present. */
   present: WorldDoc | null;
-  /** City opened up close (its districts and transit network), over the world map. */
-  cityView: number | null;
+  /** The part of a city plan selected on the map. */
+  planSel: PlanSel | null;
+  /** A city plan being worked on right on the map. */
+  planEdit: PlanEdit | null;
   /** Sea level shown on the map, in metres from today's (a view only, until made permanent). */
   seaLevel: number;
   /** The culture-based name generator window. */
@@ -227,6 +259,11 @@ const DEFAULT_LAYERS: Layers = {
   winds: false,
   currents: false,
   climate: false,
+  cityPlans: true,
+  planQuarters: true,
+  planTransit: true,
+  planStreets: true,
+  planDensity: false,
 };
 
 const PREFS = 'cmaps:prefs';
@@ -297,7 +334,8 @@ export const useWorld = create<State>(() => ({
   timelineOpen: false,
   era: null,
   present: null,
-  cityView: null,
+  planSel: null,
+  planEdit: null,
   seaLevel: 0,
   posterFocus: null,
   namesOpen: false,
@@ -336,7 +374,7 @@ function apply(patch: Patch): { inv: Patch; changes: ChangeSet } {
   let alliances = doc.alliances;
   let marks = doc.marks ?? {};
   let timeline = doc.timeline;
-  let plans = doc.plans;
+  let plans = doc.cityPlans;
 
   if (patch.regions) {
     regions = { ...regions };
@@ -418,19 +456,19 @@ function apply(patch: Patch): { inv: Patch; changes: ChangeSet } {
       else if (i >= 0) timeline.splice(i, 1);
     }
   }
-  if (patch.plans) {
+  if (patch.cityPlans) {
     plans = { ...plans };
-    inv.plans = {};
-    for (const [k, v] of Object.entries(patch.plans)) {
+    inv.cityPlans = {};
+    for (const [k, v] of Object.entries(patch.cityPlans)) {
       const id = Number(k);
-      inv.plans[id] = plans[id] ?? null;
+      inv.cityPlans[id] = plans[id] ?? null;
       if (v) plans[id] = v;
       else delete plans[id];
     }
     changes.plans = true;
   }
   changes.countries.delete('');
-  const nextDoc: WorldDoc = { ...doc, regions, countries, cities, alliances, marks, timeline, plans, meta: { ...doc.meta, modified: Date.now() } };
+  const nextDoc: WorldDoc = { ...doc, regions, countries, cities, alliances, marks, timeline, cityPlans: plans, meta: { ...doc.meta, modified: Date.now() } };
   set({ doc: nextDoc, geoms, geomVersion: patch.geoms ? s.geomVersion + 1 : s.geomVersion });
   return { inv, changes };
 }
@@ -438,7 +476,7 @@ function apply(patch: Patch): { inv: Patch; changes: ChangeSet } {
 /** Earlier values win: `a` happened first. */
 function mergeInverse(a: Patch, b: Patch): Patch {
   const out: Patch = {};
-  for (const key of ['regions', 'countries', 'cities', 'geoms', 'alliances', 'marks', 'timeline', 'plans'] as const) {
+  for (const key of ['regions', 'countries', 'cities', 'geoms', 'alliances', 'marks', 'timeline', 'cityPlans'] as const) {
     if (a[key] || b[key]) out[key] = { ...(b[key] as object), ...(a[key] as object) } as never;
   }
   return out;
@@ -447,7 +485,7 @@ function mergeInverse(a: Patch, b: Patch): Patch {
 /** Later values win: `b` happened last. */
 function mergeForward(a: Patch, b: Patch): Patch {
   const out: Patch = {};
-  for (const key of ['regions', 'countries', 'cities', 'geoms', 'alliances', 'marks', 'timeline', 'plans'] as const) {
+  for (const key of ['regions', 'countries', 'cities', 'geoms', 'alliances', 'marks', 'timeline', 'cityPlans'] as const) {
     if (a[key] || b[key]) out[key] = { ...(a[key] as object), ...(b[key] as object) } as never;
   }
   return out;
@@ -526,8 +564,8 @@ export function commit(label: string, patch: Patch, opts: { group?: string; defe
   if (patch.geoms) {
     const g = apply({ geoms: patch.geoms });
     const rest = withDerived({ regions: patch.regions, countries: patch.countries, cities: patch.cities, geoms: patch.geoms });
-    const r = apply({ regions: rest.regions, countries: rest.countries, cities: rest.cities, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, plans: patch.plans });
-    full = { ...rest, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, plans: patch.plans };
+    const r = apply({ regions: rest.regions, countries: rest.countries, cities: rest.cities, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, cityPlans: patch.cityPlans });
+    full = { ...rest, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, cityPlans: patch.cityPlans };
     inv = mergeInverse(g.inv, r.inv);
     changes = { ...r.changes, geoms: true, regions: new Set([...g.changes.regions, ...r.changes.regions]) };
   } else if (opts.deferLabels && opts.group && patch.regions) {
@@ -576,7 +614,7 @@ export function endGroup() {
 
 function replay(entry: HistoryEntry, patch: Patch) {
   const geomFirst = patch.geoms ? apply({ geoms: patch.geoms }) : null;
-  const r = apply({ regions: patch.regions, countries: patch.countries, cities: patch.cities, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, plans: patch.plans });
+  const r = apply({ regions: patch.regions, countries: patch.countries, cities: patch.cities, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, cityPlans: patch.cityPlans });
   const changes = r.changes;
   if (geomFirst) {
     changes.geoms = true;
@@ -647,6 +685,7 @@ function repairWorld(geoms: Record<number, RegionGeom>): { geoms: Record<number,
 
 export function loadWorld(b: WorldBundle) {
   for (const url of Object.values(get().flagUrls)) URL.revokeObjectURL(url);
+  b = { ...b, doc: migrateDoc(b.doc) };
   const repaired = repairWorld(b.geoms);
   b = { ...b, geoms: repaired.geoms };
   rebuildGeometry(b.geoms);
@@ -692,7 +731,8 @@ export function loadWorld(b: WorldBundle) {
     timelineOpen: false,
     era: null,
     present: null,
-    cityView: null,
+    planSel: null,
+    planEdit: null,
     seaLevel: 0,
     posterFocus: null,
     namesOpen: false,
@@ -708,7 +748,7 @@ export function loadWorld(b: WorldBundle) {
 
 export function closeWorld() {
   for (const url of Object.values(get().flagUrls)) URL.revokeObjectURL(url);
-  set({ doc: null, geoms: {}, flags: {}, flagUrls: {}, past: [], future: [], passthrough: undefined, era: null, present: null, timelineOpen: false, cityView: null });
+  set({ doc: null, geoms: {}, flags: {}, flagUrls: {}, past: [], future: [], passthrough: undefined, era: null, present: null, timelineOpen: false, planSel: null, planEdit: null });
 }
 
 export function currentBundle(): WorldBundle {
@@ -720,18 +760,27 @@ export function currentBundle(): WorldBundle {
 // ── UI helpers ───────────────────────────────────────────────────────────────
 
 let toastId = 0;
-export function toast(text: string, kind?: 'error' | 'ok') {
+/** A button in a toast, such as Undo right after a big change. */
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
+export function toast(text: string, kind?: 'error' | 'ok', action?: ToastAction) {
   const id = ++toastId;
-  set({ toast: { id, text, kind } });
+  set({ toast: { id, text, kind, action } });
   setTimeout(() => {
     if (get().toast?.id === id) set({ toast: null });
-  }, kind === 'error' ? 5000 : 2200);
+  }, kind === 'error' || action ? 5000 : 2200);
 }
+
+/** Says what was just done, with a way to take it back. */
+export const undoable = (text: string) => toast(text, 'ok', { label: 'Undo', run: undo });
 
 export function select(sel: Partial<Selection>) {
   const selection = { cid: null, regions: [], city: null, ...sel };
   const empty = !selection.cid && !selection.regions.length && selection.city == null;
-  set(empty ? { selection, detailsOpen: false, markSel: null } : { selection, markSel: null });
+  set(empty ? { selection, detailsOpen: false, markSel: null, planSel: null } : { selection, markSel: null, planSel: null });
 }
 
 export function setTool(tool: Tool) {
@@ -742,6 +791,8 @@ export function setTool(tool: Tool) {
   }
   // Every tool but select works on the map: get the details and world panels out of the way.
   if (tool !== 'select') set({ detailsOpen: false, worldOpen: false });
+  // A tool taken up puts down the city plan being worked on.
+  if (get().planEdit) set({ planEdit: null });
   // Painting starts with the selected country as the brush.
   if (tool === 'paint' && selection.cid && doc?.countries[selection.cid]) set({ tool, brushCid: selection.cid });
   else set({ tool });
@@ -1167,7 +1218,7 @@ export function deleteCity(id: number) {
   if (!c) return;
   const countries: Record<string, Country> = {};
   for (const k of Object.values(doc.countries)) if (k.capital === id) countries[k.cid] = { ...k, capital: undefined };
-  commit(`Delete ${c.name}`, { cities: { [id]: null }, countries, plans: doc.plans?.[id] ? { [id]: null } : undefined });
+  commit(`Delete ${c.name}`, { cities: { [id]: null }, countries, cityPlans: doc.cityPlans?.[id] ? { [id]: null } : undefined });
   select({});
 }
 

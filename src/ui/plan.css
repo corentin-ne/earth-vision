@@ -1,0 +1,900 @@
+/* ══ City plans: quarters and transit, drawn on the world map, worked on from the city's details ══ */
+
+/* ── The offer, in a city without a plan ───────────────────────────────── */
+.plan-offer {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px 12px;
+  align-items: center;
+  padding: 14px;
+  border-radius: 18px;
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(62, 207, 178, 0.18), transparent 60%),
+    var(--fill-1);
+  box-shadow: inset 0 0 0 1px rgba(62, 207, 178, 0.28);
+}
+.plan-offer-art {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+  background: var(--accent-soft);
+  color: var(--accent-hi);
+}
+.plan-offer strong {
+  font-size: 14.5px;
+}
+.plan-offer p {
+  margin: 2px 0 0;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.plan-offer .btn {
+  grid-column: 1 / -1;
+  justify-content: center;
+}
+
+/* ── The plan ───────────────────────────────────────────────────────────── */
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--fill-1);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+}
+.plan-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.plan-head-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-hi);
+}
+.plan-head .grow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.plan-head small {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.plan-view .toggle {
+  padding: 0;
+  font-size: 13px;
+}
+.plan-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.plan-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--stroke-2);
+  transition:
+    background 0.15s,
+    color 0.15s,
+    box-shadow 0.15s;
+}
+.plan-chip:hover {
+  color: var(--fg);
+}
+.plan-chip.on {
+  color: var(--accent-hi);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(62, 207, 178, 0.45);
+}
+.plan-chip:active {
+  transform: scale(0.95);
+}
+
+.plan-busy {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  color: var(--fg-2);
+  background: rgba(62, 207, 178, 0.08);
+}
+.plan-spinner {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(62, 207, 178, 0.25);
+  border-top-color: var(--accent);
+  animation: plan-spin 0.8s linear infinite;
+  vertical-align: -2px;
+}
+@keyframes plan-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.plan-tabs {
+  margin: 0;
+}
+.plan-tabs button {
+  gap: 6px;
+}
+.plan-tabs small {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.plan-tabs button.on small {
+  color: inherit;
+  opacity: 0.75;
+}
+.plan-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: plan-in 0.25s var(--ease-out);
+}
+@keyframes plan-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.plan-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+  border-top: 1px solid var(--stroke);
+}
+.btn.asking {
+  background: rgba(255, 107, 127, 0.16);
+}
+
+/* Big tiles: what can be done. */
+.plan-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.plan-action {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 9px;
+  align-items: center;
+  padding: 10px 11px;
+  border-radius: 14px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  transition:
+    background 0.15s,
+    transform 0.15s var(--spring);
+}
+.plan-action svg {
+  grid-row: 1 / 3;
+  color: var(--accent-hi);
+}
+.plan-action strong {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.plan-action small {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+.plan-action:hover:not(:disabled) {
+  background: rgba(62, 207, 178, 0.1);
+}
+.plan-action:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.plan-action:disabled {
+  opacity: 0.5;
+}
+
+/* Lists of quarters and lines. */
+.plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.plan-list > button,
+.plan-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+  padding: 4px 8px;
+  border-radius: 11px;
+  text-align: left;
+  transition: background 0.12s;
+}
+.plan-list > button:hover,
+.plan-line:hover {
+  background: var(--fill-1);
+}
+.plan-list > button.on,
+.plan-line.on {
+  background: var(--accent-soft);
+}
+.plan-list .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+}
+.plan-list small {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.plan-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 750;
+  color: #1b2230;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  font-variant-numeric: tabular-nums;
+}
+.plan-scale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plan-scale span {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+}
+.plan-scale small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.plan-page > .toggle {
+  padding: 2px 0;
+  font-size: 13px;
+}
+.plan-page > .toggle svg {
+  color: var(--muted);
+}
+.plan-more {
+  border-radius: 12px;
+}
+.plan-more summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  padding: 5px 8px;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.plan-more summary::-webkit-details-marker {
+  display: none;
+}
+.plan-more summary:hover {
+  color: var(--fg);
+  background: var(--fill-1);
+}
+.plan-more[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+.plan-pop {
+  font-size: 12.5px;
+}
+
+/* Transit. */
+.plan-modes {
+  margin: 0;
+}
+.plan-modes button {
+  padding: 5px 4px;
+  font-size: 12px;
+}
+.plan-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.plan-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.plan-group-head .btn {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 550;
+}
+.plan-line {
+  padding: 0 2px 0 0;
+}
+.plan-line-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 4px 8px;
+  text-align: left;
+}
+.plan-line-main small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-line.off .plan-line-tag {
+  opacity: 0.4;
+  filter: grayscale(0.7);
+}
+.plan-line.off small {
+  opacity: 0.6;
+}
+.plan-line .icon-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  color: var(--muted);
+}
+/* A line's name as on the signs: a coloured pill with white bold text. */
+.plan-line-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 26px;
+  max-width: 150px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 760;
+  color: #fff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+button.plan-line-tag:hover {
+  filter: brightness(1.12);
+}
+.plan-line-tag.tiny {
+  min-width: 18px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 5px;
+  font-size: 10px;
+}
+
+/* The real lines, to pick from. */
+.plan-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.plan-picker > p {
+  margin: 0;
+}
+.plan-kinds {
+  margin: 0;
+}
+.plan-kinds button {
+  font-size: 12px;
+  gap: 5px;
+}
+.plan-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(340px, 42vh);
+  overflow-y: auto;
+  margin: 0 -6px;
+  padding: 0 6px;
+  overscroll-behavior: contain;
+}
+.plan-pick-group {
+  display: flex;
+  flex-direction: column;
+}
+.plan-pick-head,
+.plan-pick {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  padding: 3px 6px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.plan-pick-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--glass-strong);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+}
+.plan-pick-head small,
+.plan-pick small {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.plan-pick:hover {
+  background: var(--fill-1);
+}
+.plan-pick:not(.on) .plan-line-tag {
+  opacity: 0.55;
+}
+.plan-pick input,
+.plan-pick-head input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.plan-pick-route {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.plan-pick-route,
+.plan-pick-route em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-pick-route em {
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+}
+.plan-picker .hint {
+  margin: 0;
+  font-size: 11px;
+}
+
+/* ── A quarter, line or station picked on the map ──────────────────────── */
+.plan-card {
+  gap: 12px;
+}
+.plan-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plan-card-head .title-input {
+  flex: 1;
+  min-width: 0;
+}
+.plan-num {
+  flex: none;
+  width: 46px;
+  height: 38px;
+  padding: 0;
+  border-radius: 12px;
+  text-align: center;
+  font-weight: 750;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.plan-line-dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
+}
+.plan-on {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.plan-on small {
+  color: var(--muted);
+  font-size: 12px;
+  margin-left: 2px;
+}
+/* Swatches fill their cell (as in the colour fields): a grid of small squares. */
+.plan-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(26px, 1fr));
+  gap: 7px;
+}
+.plan-notes {
+  min-height: 64px;
+}
+.plan-facts {
+  color: var(--fg-2);
+  font-size: 12.5px;
+}
+/* The stops, along a line drawn in the line's colour. */
+.plan-stops {
+  --c: var(--accent);
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(360px, 40vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.plan-stops li {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.plan-stops li::before {
+  content: '';
+  position: absolute;
+  left: 13px;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  margin-left: -2px;
+  background: var(--c);
+}
+.plan-stops li:first-child::before {
+  top: 50%;
+}
+.plan-stops li:last-child::before {
+  bottom: 50%;
+}
+.plan-stops li:only-child::before {
+  display: none;
+}
+.plan-stops li > button.grow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 3px 6px;
+  border-radius: 10px;
+  text-align: left;
+}
+.plan-stops li > button.grow:hover {
+  background: var(--fill-1);
+}
+.plan-stops .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.plan-stops .icon-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.plan-stops li:hover .icon-btn,
+.plan-stops .icon-btn:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .plan-stops .icon-btn {
+    opacity: 0.7;
+  }
+}
+.stop-dot {
+  position: relative;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--c, var(--accent));
+}
+.stop-dot.big {
+  width: 18px;
+  height: 18px;
+  border-width: 4px;
+  border-color: var(--fg);
+}
+
+/* ── On the map ────────────────────────────────────────────────────────── */
+/* What a tap does while a plan is worked on, with the way out. */
+.plan-edit {
+  position: absolute;
+  left: 50%;
+  bottom: 30px;
+  z-index: 7;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: min(720px, calc(100vw - 32px));
+  padding: 8px 8px 8px 16px;
+  border-radius: 20px;
+  font-size: 13.5px;
+  animation: rise 0.45s var(--spring);
+}
+.plan-edit > svg {
+  flex: none;
+  color: var(--accent);
+}
+.plan-edit-text {
+  min-width: 0;
+  line-height: 1.35;
+}
+.plan-edit .plan-spinner {
+  margin-right: 4px;
+}
+.plan-level {
+  flex: none;
+  margin: 0;
+}
+.plan-level button {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.plan-edit .btn.primary {
+  flex: none;
+  min-width: 64px;
+  justify-content: center;
+}
+
+/* Zoomed in on a city with a plan: its name, and what is shown (bottom centre, where tool hints go). */
+.plan-float {
+  position: absolute;
+  left: 50%;
+  bottom: 30px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 999px;
+  animation: plan-float-in 0.4s var(--spring);
+}
+@keyframes plan-float-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.96);
+  }
+}
+.plan-float-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  max-width: 180px;
+  padding: 0 12px 0 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--fg);
+}
+.plan-float-name svg {
+  flex: none;
+  color: var(--accent);
+}
+.plan-float-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-float-name:hover {
+  background: var(--fill-1);
+}
+.plan-float .plan-chip {
+  height: 30px;
+}
+
+/* ── Around the app ────────────────────────────────────────────────────── */
+/* The selection bubble's way into the plan. */
+.sel-bubble-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 2px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 650;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.sel-bubble-open:hover {
+  background: var(--accent-hi);
+}
+/* A quarter or a line in the search results: its colour. */
+.search-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+.search-dot.line {
+  width: 16px;
+  height: 6px;
+  border-radius: 3px;
+}
+/* The cities with a plan, in the World panel. */
+.built-cities {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.built-cities button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  text-align: left;
+}
+.built-cities button:hover {
+  background: var(--fill-1);
+}
+.built-cities button.off {
+  opacity: 0.6;
+}
+.built-cities svg:first-child {
+  color: var(--accent);
+  flex: none;
+}
+.built-cities strong {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.built-cities small {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ── Phones ────────────────────────────────────────────────────────────── */
+@media (max-width: 760px) {
+  .plan-edit {
+    bottom: var(--above-bar);
+    width: calc(100vw - 16px);
+    max-width: 460px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 10px 10px 14px;
+    font-size: 13px;
+    border-radius: 20px;
+  }
+  .plan-edit-text {
+    flex: 1 1 60%;
+  }
+  /* Top left, under the top bar: the map's buttons are on the right. */
+  .plan-float {
+    top: calc(max(10px, var(--sat)) + 64px);
+    bottom: auto;
+    left: calc(10px + var(--sal));
+    transform: none;
+    max-width: calc(100vw - 80px);
+    animation: none;
+  }
+  .plan-float-name {
+    max-width: 120px;
+  }
+  .plan-float .plan-chip {
+    padding: 0 9px;
+  }
+  .plan-action {
+    padding: 10px 9px;
+  }
+  .plan-list > button,
+  .plan-line-main {
+    min-height: 42px;
+  }
+}
+@media (max-width: 380px) {
+  .plan-chip {
+    padding: 0 8px;
+  }
+  .plan-view {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* A toast with a way back: it can be tapped. */
+.toast.with-action {
+  pointer-events: auto;
+  padding: 6px 6px 6px 16px;
+  border-radius: 22px;
+  line-height: 1.3;
+}
+.toast-action {
+  flex: none;
+  margin-left: 4px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-hi);
+  background: var(--accent-soft);
+}
+.toast-action:hover {
+  background: rgba(62, 207, 178, 0.26);
+}
+
+/* Nothing of the plans over the loading screen. */
+.editor:not(.ready) :is(.plan-float, .plan-edit) {
+  display: none;
+}

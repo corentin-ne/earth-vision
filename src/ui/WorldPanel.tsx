@@ -6,28 +6,37 @@ import { Icon } from './icons';
 import { fmtArea, fmtCompact, fmtInt } from '../util';
 import { countryName } from '../world/names';
 import { AllianceSection } from './AlliancePanel';
-import { openCity } from '../world/city';
+import { flyToPlan } from '../world/planActions';
 
 type SortKey = 'area' | 'pop' | 'name' | 'regions';
 
-/** The cities that have districts or a network: one tap to go back into them. */
-function BuiltCities() {
-  const plans = useWorld((s) => s.doc?.plans);
+/** The cities with a plan: one tap to fly in and see it. */
+function CityPlans() {
+  const plans = useWorld((s) => s.doc?.cityPlans);
   const cities = useWorld((s) => s.doc?.cities);
-  const built = Object.entries(plans ?? {})
-    .map(([id, p]) => ({ city: cities?.[Number(id)], d: Object.keys(p.districts).length, l: Object.keys(p.lines).length }))
-    .filter((b) => b.city && (b.d || b.l))
+  const list = Object.entries(plans ?? {})
+    .map(([id, p]) => ({ city: cities?.[Number(id)], d: Object.keys(p.districts).length, l: Object.values(p.lines).filter((l) => !l.hidden).length, hidden: p.hidden }))
+    .filter((b) => b.city)
     .sort((a, b) => a.city!.name.localeCompare(b.city!.name));
-  if (!built.length) return null;
+  if (!list.length) return null;
   return (
     <>
-      <h3 className="list-title">Cities you built</h3>
+      <h3 className="list-title">City plans</h3>
       <div className="built-cities">
-        {built.map(({ city, d, l }) => (
-          <button key={city!.id} onClick={() => openCity(city!.id)} title="Open the city">
+        {list.map(({ city, d, l, hidden }) => (
+          <button
+            key={city!.id}
+            className={hidden ? 'off' : ''}
+            onClick={() => {
+              select({ city: city!.id });
+              useWorld.setState({ worldOpen: false });
+              flyToPlan(city!.id);
+            }}
+            title="Zoom in on its plan"
+          >
             <Icon name="districts" size={16} />
             <strong className="grow">{city!.name}</strong>
-            <small>{[d ? `${d} district${d > 1 ? 's' : ''}` : null, l ? `${l} line${l > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ')}</small>
+            <small>{[d ? `${d} quarter${d > 1 ? 's' : ''}` : null, l ? `${l} line${l > 1 ? 's' : ''}` : null, hidden ? 'hidden' : null].filter(Boolean).join(' · ') || 'Empty'}</small>
             <Icon name="chevron" size={14} />
           </button>
         ))}
@@ -114,7 +123,7 @@ export function WorldPanel() {
         </div>
       )}
 
-      <BuiltCities />
+      <CityPlans />
 
       <h3 className="list-title">Countries</h3>
       <div className="list-tools">

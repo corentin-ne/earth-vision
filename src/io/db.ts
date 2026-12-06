@@ -1,10 +1,10 @@
 // Local, offline storage of worlds in IndexedDB. Geometry and flags are stored
 // apart from the (small, frequently saved) world document.
 import Dexie, { type Table } from 'dexie';
-import type { Candidate } from './osm';
 import type { RegionGeom, WorldBundle, WorldDoc, WorldMeta } from '../types';
 import { renderThumb } from './thumb';
 import { uid } from '../util';
+import { migrateDoc } from '../world/migrate';
 
 interface DocRow { id: string; doc: WorldDoc }
 interface GeomRow { id: string; geoms: Record<number, RegionGeom> }
@@ -19,7 +19,6 @@ class CMapsDB extends Dexie {
   flags!: Table<FlagRow, [string, string]>;
   extras!: Table<ExtraRow, string>;
   thumbs!: Table<ThumbRow, string>;
-  areas!: Table<{ id: string; areas: Candidate[]; at: number }, string>;
 
   constructor() {
     super('cmaps');
@@ -31,20 +30,14 @@ class CMapsDB extends Dexie {
       extras: '&id',
     });
     this.version(2).stores({ thumbs: '&id' });
-    // Real districts and towns collected around the cities that were opened (see io/areas).
+    // Real districts and towns once collected around the cities that were opened.
     this.version(3).stores({ areas: '&id' });
+    // 2.33: city plans live on the world map and fetch what they need when asked: that cache goes.
+    this.version(4).stores({ areas: null });
   }
 }
 
 const db = new CMapsDB();
-
-export async function loadAreas(id: string): Promise<Candidate[] | undefined> {
-  return (await db.areas.get(id))?.areas;
-}
-
-export async function saveAreas(id: string, areas: Candidate[]) {
-  await db.areas.put({ id, areas, at: Date.now() });
-}
 
 export async function listWorlds(): Promise<WorldMeta[]> {
   return db.worlds.orderBy('modified').reverse().toArray();
@@ -119,7 +112,7 @@ export async function loadBundle(id: string): Promise<WorldBundle | null> {
   ]);
   if (!docRow || !geomRow) return null;
   return {
-    doc: docRow.doc,
+    doc: migrateDoc(docRow.doc),
     geoms: geomRow.geoms,
     flags: Object.fromEntries(flagRows.map((r) => [r.key, r.blob])),
     passthrough: extra?.passthrough,
@@ -128,7 +121,8 @@ export async function loadBundle(id: string): Promise<WorldBundle | null> {
 
 /** Just the world document (no geometry): enough for stats on the home screen. */
 export async function loadDoc(id: string): Promise<WorldDoc | null> {
-  return (await db.docs.get(id))?.doc ?? null;
+  const doc = (await db.docs.get(id))?.doc;
+  return doc ? migrateDoc(doc) : null;
 }
 
 /** Some of a world's own flag images, by key. */

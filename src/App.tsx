@@ -14,7 +14,7 @@ const Editor = lazy(() => import('./ui/Editor').then((m) => ({ default: m.Editor
 // Start fetching it right away anyway, so opening a world rarely waits on the network.
 const preloadEditor = () => void import('./ui/Editor');
 import { Icon } from './ui/icons';
-import { back as cityBack } from './world/cityBack';
+import { planBack } from './world/planActions';
 
 export default function App() {
   const [view, setView] = useState<'boot' | 'home' | 'editor'>('boot');
@@ -58,8 +58,8 @@ export default function App() {
     if (busy) return true;
     if (view !== 'editor') return false;
     const s = useWorld.getState();
-    if (s.cityView != null) cityBack();
-    else if (s.zen) useWorld.setState({ zen: false });
+    if (planBack()) return true;
+    if (s.zen) useWorld.setState({ zen: false });
     else if (s.flagMakerFor) useWorld.setState({ flagMakerFor: null });
     else if (s.flagView) useWorld.setState({ flagView: null });
     else if (s.detailsOpen) useWorld.setState({ detailsOpen: false });
@@ -171,9 +171,20 @@ function Toast() {
   const t = useWorld((s) => s.toast);
   if (!t) return null;
   return (
-    <div key={t.id} className={'toast ' + (t.kind ?? '')} role="status">
+    <div key={t.id} className={'toast ' + (t.kind ?? '') + (t.action ? ' with-action' : '')} role="status">
       {t.kind && <Icon name={t.kind === 'ok' ? 'check' : 'info'} size={15} />}
       <span>{t.text}</span>
+      {t.action && (
+        <button
+          className="toast-action"
+          onClick={() => {
+            t.action!.run();
+            useWorld.setState({ toast: null });
+          }}
+        >
+          {t.action.label}
+        </button>
+      )}
     </div>
   );
 }

@@ -1525,6 +1525,8 @@ input.num-field {
   font-weight: 550;
   animation: toast-drop 0.5s var(--spring);
   pointer-events: none;
+  /* Centred from the middle of the screen: without this it would only get the right half's width. */
+  width: max-content;
   max-width: calc(100vw - 32px);
 }
 .toast svg {
@@ -3127,6 +3129,10 @@ input.num-field {
   opacity: 0;
 }
 /* Interface pieces wait for the map, then come in one after another. */
+/* The map's credits wait for the map: not over the loading screen. */
+.editor:not(.ready) .maplibregl-ctrl-attrib {
+  visibility: hidden;
+}
 .editor:not(.ready) :is(.topbar, .tooldock, .phone-dock, .layers, .inspector, .sel-bubble-anchor) {
   visibility: hidden;
   animation: none !important;

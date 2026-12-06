@@ -827,9 +827,10 @@ export function baseStyle(): StyleSpecification {
         type: 'symbol',
         source: 'cities',
         minzoom: 5,
-        filter: ['all', ['!', ['get', 'capital']], ['!', ['get', 'hidden']]],
+        // A city with a plan gives way to its quarters up close.
+        filter: ['all', ['!', ['get', 'capital']], ['!', ['get', 'hidden']], ['any', ['!', ['get', 'plan']], ['<', ['zoom'], 11]]],
         layout: {
-          'icon-image': 'city-dot',
+          'icon-image': ['case', ['get', 'plan'], 'city-plan', 'city-dot'],
           'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.7, 8, 1],
           'text-field': ['get', 'name'],
           'text-font': ['Open Sans Semibold'],
@@ -846,9 +847,9 @@ export function baseStyle(): StyleSpecification {
         type: 'symbol',
         source: 'cities',
         minzoom: 2.4,
-        filter: ['all', ['get', 'capital'], ['!', ['get', 'hidden']]],
+        filter: ['all', ['get', 'capital'], ['!', ['get', 'hidden']], ['any', ['!', ['get', 'plan']], ['<', ['zoom'], 11]]],
         layout: {
-          'icon-image': 'city-capital',
+          'icon-image': ['case', ['get', 'plan'], 'capital-plan', 'city-capital'],
           'icon-size': ['interpolate', ['linear'], ['zoom'], 2, 0.6, 7, 1],
           'text-field': ['get', 'name'],
           'text-font': ['Open Sans Bold'],

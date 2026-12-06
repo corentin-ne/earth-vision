@@ -1,23 +1,37 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Polygon } from 'geojson';
+import { strFromU8, strToU8, zipSync } from 'fflate';
 import type { WorldBundle } from '../src/types';
-import { useWorld, loadWorld, undo, redo, deleteCity, currentBundle } from '../src/world/store';
+import { useWorld, loadWorld, undo, redo, deleteCity, currentBundle, select } from '../src/world/store';
 import {
   addDistrict,
   addLine,
   addStop,
+  createPlan,
+  commonUnit,
   deleteDistrict,
   deleteLine,
   deleteStation,
   districtsPop,
+  fromArea,
+  hasLine,
+  hasPlan,
+  leadingNumber,
   lineKm,
-  mergeDistricts,
   numberDistricts,
+  planAt,
+  planBox,
   planOf,
+  planOutline,
+  removePlan,
   removeStop,
   ringGeom,
+  setLinesHidden,
+  setPlanHidden,
   sharePopulation,
+  shortName,
   sortedDistricts,
+  toggleArea,
   transitFeatures,
   importLines,
   addDistricts,
@@ -29,12 +43,12 @@ import {
   updateLine,
   updateDistrict,
   updateStation,
-  openCity,
+  withLines,
 } from '../src/world/city';
-import { back } from '../src/world/cityBack';
-import { useCityUi } from '../src/world/cityUi';
-import { FINEST, MAIN, shownAreas, parseRoutes, joinRings, parseOverpass, relationGeom, simplify, townOf, townQuery } from '../src/io/osm';
-import { exportAmap, importAmap } from '../src/io/amap';
+import { coreTown, offeredAreas, planBack, startingAreas, stopEditing, usePlanUi } from '../src/world/planActions';
+import { migrateDoc } from '../src/world/migrate';
+import { FINEST, MAIN, shownAreas, parseRoutes, joinRings, parseOverpass, relationGeom, simplify, townOf, townQuery, transitQuery, type Candidate } from '../src/io/osm';
+import { exportAmap, importAmap, unzipAmap } from '../src/io/amap';
 import { pointInGeom } from '../src/geo/engine';
 
 /** A small square around a point near Bordeaux, `s` degrees wide. */
@@ -61,6 +75,7 @@ function world(): WorldBundle {
 
 const plan = () => planOf(CITY);
 const names = () => sortedDistricts(plan()).map((d) => d.name);
+const area = (id: string, level: number, x: number, y: number, s: number, name = id): Candidate => ({ id, name, level, geom: sq(x, y, s), area: s * s * 8000 });
 
 describe('city districts', () => {
   beforeEach(() => loadWorld(world()));
@@ -103,18 +118,6 @@ describe('city districts', () => {
     const g = ringGeom([[X, Y], [X + 0.02, Y], [X + 0.02, Y + 0.02], [X, Y + 0.02]])!;
     expect(pointInGeom([X + 0.01, Y + 0.01], g)).toBe(true);
     expect(ringGeom([[X, Y], [X + 0.02, Y]])).toBeNull();
-  });
-
-  it('merges districts and adds up their people', () => {
-    const a = addDistrict(CITY, sq(X, Y), { name: 'A', pop: 100, num: 1 })!;
-    const b = addDistrict(CITY, sq(X + 0.02, Y), { name: 'B', pop: 50 })!;
-    const area = plan().districts[a].area + plan().districts[b].area;
-    expect(mergeDistricts(CITY, [a, b])).toBe(a);
-    expect(names()).toEqual(['A']);
-    expect(plan().districts[a].pop).toBe(150);
-    expect(plan().districts[a].num).toBe(1);
-    expect(plan().districts[a].area).toBeCloseTo(area, 3);
-    expect(plan().districts[a].geom.type).toBe('Polygon');
   });
 
   it('shares the city population exactly, by area then in proportion', () => {
@@ -176,7 +179,7 @@ describe('city districts', () => {
     expect(names()).toEqual([]);
     undo();
     deleteCity(CITY);
-    expect(useWorld.getState().doc!.plans?.[CITY]).toBeUndefined();
+    expect(useWorld.getState().doc!.cityPlans?.[CITY]).toBeUndefined();
     undo();
     expect(names()).toEqual(['A']);
   });
@@ -314,9 +317,11 @@ describe('real rail network', () => {
     ],
   };
 
-  it('reads metros and trams once each, with their stops in order', () => {
+  it('reads metros, trams and buses once each, with their stops in order', () => {
     const lines = parseRoutes(answer);
-    expect(lines.map((l) => `${l.mode} ${l.name}`)).toEqual(['metro 1', 'tram A']);
+    // Rail first, then buses; a "line" with a single stop is no line.
+    expect(lines.map((l) => `${l.mode} ${l.name}`)).toEqual(['metro 1', 'tram A', 'bus 9']);
+    expect(lines[1].route).toBe('Quinconces → Gare');
     expect(lines[1].color).toBe('#81197F');
     expect(lines[1].stops.map((s) => s.name)).toEqual(['Quinconces', 'Hôtel de Ville', 'Gare']);
     expect(lines[0].stops.map((s) => s.name)).toEqual(['Mériadeck', 'Hôtel de Ville']);
@@ -326,7 +331,8 @@ describe('real rail network', () => {
     const mine = addLine(CITY);
     const gare = addStop(CITY, mine, [X + 0.02, Y], { name: 'Gare' })!;
     addStop(CITY, mine, [X + 0.03, Y]);
-    expect(importLines(CITY, parseRoutes(answer))).toBe(2);
+    const rail = parseRoutes(answer).filter((l) => l.mode !== 'bus');
+    expect(importLines(CITY, rail)).toBe(2);
     const p = plan();
     const tram = Object.values(p.lines).find((l) => l.name === 'A')!;
     const metro = Object.values(p.lines).find((l) => l.name === '1')!;
@@ -335,45 +341,258 @@ describe('real rail network', () => {
     expect(metro.stops[1]).toBe(tram.stops[1]);
     expect(Object.keys(p.stations)).toHaveLength(5);
     expect(metro.color).not.toBe(p.lines[mine].color);
-    // Importing again adds nothing.
-    expect(importLines(CITY, parseRoutes(answer))).toBe(0);
+    // Importing again adds nothing; each line remembers where it came from.
+    expect(importLines(CITY, rail)).toBe(0);
+    expect(tram.src).toBe('r10');
+    expect(hasLine(p, { name: 'a', mode: 'tram' })).toBe(true);
+    expect(hasLine(p, { name: 'A', mode: 'metro' })).toBe(false);
     undo();
     expect(Object.keys(plan().lines)).toEqual([mine]);
   });
 });
 
-describe('city view', () => {
+describe('city plans on the world map', () => {
   beforeEach(() => loadWorld(world()));
 
-  it('opens from the map and steps back out', () => {
-    openCity(CITY);
-    expect(useWorld.getState().cityView).toBe(CITY);
-    useCityUi.setState({ tool: 'draw', district: 'x' });
-    expect(back()).toBe(true);
-    expect(useCityUi.getState().tool).toBe('pick');
-    back();
-    expect(useCityUi.getState().district).toBeNull();
-    back();
-    expect(useWorld.getState().cityView).toBeNull();
-    expect(back()).toBe(false);
-    openCity(99);
-    expect(useWorld.getState().cityView).toBeNull();
+  it('is made for the cities that ask for one, and taken away in one undo step', () => {
+    expect(hasPlan(CITY)).toBe(false);
+    expect(createPlan(CITY)).toBe(true);
+    expect(createPlan(CITY)).toBe(false);
+    expect(hasPlan(CITY)).toBe(true);
+    addDistrict(CITY, sq(X, Y), { name: 'Centre' });
+    removePlan(CITY);
+    expect(hasPlan(CITY)).toBe(false);
+    // The toast says it, with the way back.
+    const t = useWorld.getState().toast!;
+    expect(t.action?.label).toBe('Undo');
+    t.action!.run();
+    expect(names()).toEqual(['Centre']);
   });
 
-  it('travels in the .map file', async () => {
+  it('tells which plan is under a spot, leaving out hidden ones', () => {
+    createPlan(CITY);
+    const doc = () => useWorld.getState().doc!;
+    // While empty: a few km around the city.
+    expect(planAt(doc(), [X + 0.01, Y + 0.01])).toBe(CITY);
+    expect(planAt(doc(), [X + 1, Y])).toBeNull();
+    addDistrict(CITY, sq(X, Y), { name: 'A' });
+    addDistrict(CITY, sq(X + 0.02, Y), { name: 'B' });
+    expect(planAt(doc(), [X + 0.03, Y + 0.01])).toBe(CITY);
+    expect(planAt(doc(), [X - 0.01, Y + 0.01])).toBeNull();
+    // The outline is the quarters as one shape, and the box is theirs: a suburban line running
+    // far out does not stretch it.
+    const out = planOutline(plan())!;
+    expect(pointInGeom([X + 0.019, Y + 0.01], out) && pointInGeom([X + 0.021, Y + 0.01], out)).toBe(true);
+    const l = addLine(CITY);
+    addStop(CITY, l, [X + 0.1, Y]);
+    addStop(CITY, l, [X + 0.9, Y]);
+    expect(planBox(plan(), doc().cities[CITY])[2]).toBeCloseTo(X + 0.04, 6);
+    // Without quarters, the stations near the city make the box.
+    clearDistricts(CITY);
+    expect(planBox(plan(), doc().cities[CITY])[2]).toBeCloseTo(X + 0.1, 6);
+    undo();
+    setPlanHidden(CITY, true);
+    expect(planAt(doc(), [X + 0.03, Y + 0.01])).toBeNull();
+    undo();
+    expect(planAt(doc(), [X + 0.03, Y + 0.01])).toBe(CITY);
+  });
+
+  it('hides lines without losing them, many at once in one undo step', () => {
+    const a = addLine(CITY);
+    const b = addLine(CITY, 'tram');
+    for (const l of [a, b]) {
+      addStop(CITY, l, [X, Y + (l === a ? 0 : 0.01)]);
+      addStop(CITY, l, [X + 0.02, Y + (l === a ? 0 : 0.01)]);
+    }
+    setLinesHidden(CITY, [a, b], true);
+    expect(Object.values(plan().lines).every((l) => l.hidden)).toBe(true);
+    // Hidden lines are not drawn, and their stations go with them.
+    const f = transitFeatures(plan(), CITY);
+    expect(f.lines.features).toHaveLength(0);
+    expect(f.stations.features).toHaveLength(0);
+    undo();
+    expect(transitFeatures(plan(), 7).lines.features.map((x) => x.properties!.city)).toEqual([7, 7]);
+    setLinesHidden(CITY, [b], true);
+    expect(new Set(transitFeatures(plan()).lines.features.map((x) => x.properties!.line))).toEqual(new Set([a]));
+  });
+
+  it('brings in a circle line as a loop, and the same real line only once', () => {
+    const stop = (name: string, dx: number, dy = 0) => ({ name, lng: X + dx, lat: Y + dy });
+    const ring = { id: 'r5', name: '2', mode: 'metro' as const, stops: [stop('A', 0), stop('B', 0.02), stop('C', 0.02, 0.02), stop('D', 0, 0.02), stop('A', 0)] };
+    const { plan: p, added } = withLines(plan(), [ring, { ...ring, name: 'Two' }]);
+    expect(added).toBe(1);
+    const l = Object.values(p.lines)[0];
+    expect(l).toMatchObject({ loop: true, src: 'r5' });
+    expect(l.stops).toHaveLength(4);
+  });
+
+  it('puts down the work on Esc or back, then lets go of the picked part', () => {
+    createPlan(CITY);
+    useWorld.setState({ planEdit: { city: CITY, mode: 'draw' } });
+    expect(planBack()).toBe(true);
+    expect(useWorld.getState().planEdit).toBeNull();
+    // Back on the plan's page, where the work started.
+    expect(useWorld.getState().selection.city).toBe(CITY);
+    expect(useWorld.getState().detailsOpen).toBe(true);
+    useWorld.setState({ planSel: { city: CITY, kind: 'district', id: 'x' } });
+    expect(planBack()).toBe(true);
+    expect(useWorld.getState().planSel).toBeNull();
+    expect(planBack()).toBe(false);
+    stopEditing();
+    // Picking something else on the map lets go of the plan's part.
+    useWorld.setState({ planSel: { city: CITY, kind: 'line', id: 'y' } });
+    select({ cid: 'FRA' });
+    expect(useWorld.getState().planSel).toBeNull();
+  });
+
+  it('travels in the .map file, and only for cities that still exist', async () => {
     const d = addDistrict(CITY, sq(X, Y), { name: 'Bassins à flot', num: 7, pop: 12_000 })!;
     const l = addLine(CITY);
     addStop(CITY, l, [X, Y], { name: 'Cité du Vin' });
     addStop(CITY, l, [X + 0.02, Y]);
+    setLinesHidden(CITY, [l], true);
     const again = importAmap(await exportAmap(currentBundle()), 'city.map');
-    const p = again.doc.plans![CITY];
+    const p = again.doc.cityPlans![CITY];
     expect(p.districts[d]).toMatchObject({ name: 'Bassins à flot', num: 7, pop: 12_000 });
     expect(p.districts[d].geom).toEqual(sq(X, Y));
+    expect(p.lines[l]).toMatchObject({ hidden: true });
     expect(p.lines[l].stops).toHaveLength(2);
     expect(Object.values(p.stations).map((s) => s.name)).toContain('Cité du Vin');
+    // An empty plan is still a plan: the city was given one.
+    loadWorld(world());
+    createPlan(CITY);
+    expect(importAmap(await exportAmap(currentBundle()), 'city.map').doc.cityPlans?.[CITY]).toEqual({ districts: {}, stations: {}, lines: {} });
     // A world without plans writes none.
     loadWorld(world());
-    expect(importAmap(await exportAmap(currentBundle()), 'city.map').doc.plans).toBeUndefined();
+    expect(importAmap(await exportAmap(currentBundle()), 'city.map').doc.cityPlans).toBeUndefined();
+  });
+});
+
+describe('saves from before city plans moved to the map', () => {
+  const old = () => {
+    const b = world();
+    const plans = { [CITY]: { districts: { a: { id: 'a', name: 'Old', color: '#fff', geom: sq(X, Y), area: 3 } }, stations: {}, lines: {} } };
+    return { ...b, doc: { ...b.doc, plans, notes: 'kept' } as WorldBundle['doc'] };
+  };
+
+  it('drop the old city views and keep everything else', () => {
+    const b = old();
+    const doc = migrateDoc(b.doc);
+    expect('plans' in doc).toBe(false);
+    expect(doc.cityPlans).toBeUndefined();
+    const { plans: _gone, ...rest } = b.doc as WorldBundle['doc'] & { plans?: unknown };
+    expect(doc).toEqual(rest);
+    // A world without old plans is passed through as it is.
+    const fresh = world().doc;
+    expect(migrateDoc(fresh)).toBe(fresh);
+  });
+
+  it('open without them, whether loaded or read from a .map file', async () => {
+    loadWorld(old());
+    const doc = useWorld.getState().doc!;
+    expect('plans' in doc).toBe(false);
+    expect(doc.cities[CITY].name).toBe('Bordeaux');
+    expect(Object.keys(doc.regions)).toEqual(['0']);
+    // A .map file written by 2.32 kept the plans under `plans` in its sidecar.
+    createPlan(CITY);
+    const files = unzipAmap(await exportAmap(currentBundle()));
+    const side = JSON.parse(strFromU8(files['earth_vision.json']));
+    side.plans = side.cityPlans;
+    delete side.cityPlans;
+    files['earth_vision.json'] = strToU8(JSON.stringify(side));
+    const read = importAmap(zipSync(files), 'old.map');
+    expect(read.doc.cityPlans).toBeUndefined();
+    expect('plans' in read.doc).toBe(false);
+    expect(read.doc.cities[CITY].name).toBe('Bordeaux');
+  });
+});
+
+describe('growing a city from the real towns around it', () => {
+  beforeEach(() => {
+    loadWorld(world());
+    usePlanUi.setState({ areas: {}, level: MAIN });
+  });
+  // A town with two arrondissements and quarters inside, and a neighbouring town.
+  const areas = [
+    area('paris', 8, 0, 0, 4, 'Paris'),
+    area('p1', 9, 0, 0, 2, 'Paris 1er Arrondissement'),
+    area('p2', 9, 2, 0, 2, 'Paris 2e Arrondissement'),
+    area('halles', 10, 0, 0, 1, 'Les Halles'),
+    area('montreuil', 8, 4, 0, 2, 'Montreuil'),
+  ];
+
+  it('starts with the quarters of the town the city stands in', () => {
+    expect(coreTown(areas, [1, 1])?.id).toBe('paris');
+    expect(startingAreas(areas, [1, 1]).map((a) => a.id).sort()).toEqual(['p1', 'p2']);
+    // A town without arrondissements starts whole.
+    expect(startingAreas([areas[0], areas[4]], [1, 1]).map((a) => a.id)).toEqual(['paris']);
+    // Nowhere known as a town: whatever lies under the spot.
+    expect(coreTown([areas[3]], [0.5, 0.5])).toBeNull();
+    expect(startingAreas([areas[3]], [0.5, 0.5], FINEST).map((a) => a.id)).toEqual(['halles']);
+  });
+
+  it('names real quarters as they are called in the city', () => {
+    expect(shortName('Paris 17e Arrondissement', 'Paris')).toBe('17e Arrondissement');
+    expect(shortName('London Borough of Camden', 'London')).toBe('Camden');
+    expect(shortName('Parisis', 'Paris')).toBe('Parisis');
+    expect(shortName('Paris', 'Paris')).toBe('Paris');
+    expect(leadingNumber('17e Arrondissement')).toBe(17);
+    expect(leadingNumber('3. Bezirk')).toBe(3);
+    expect(leadingNumber('1900 Club')).toBeUndefined();
+    expect(leadingNumber('Mitte')).toBeUndefined();
+    expect(fromArea(areas[1], 'Paris')).toMatchObject({ name: '1er Arrondissement', num: 1, src: 'p1', level: 9 });
+    expect(commonUnit(['1er Arrondissement', '2e Arrondissement', 'Bois'])).toBe('Arrondissement');
+    expect(commonUnit(['Mitte', 'Pankow'])).toBeUndefined();
+  });
+
+  it('takes a town in with a tap, and out with another', () => {
+    usePlanUi.setState({ areas: { [CITY]: areas } });
+    expect(offeredAreas(CITY).map((a) => a.id).sort()).toEqual(['montreuil', 'p1', 'p2']);
+    expect(toggleArea(CITY, areas[4])).toBe('added');
+    expect(names()).toEqual(['Montreuil']);
+    expect(plan().districts[Object.keys(plan().districts)[0]]).toMatchObject({ src: 'montreuil', level: 8 });
+    expect(offeredAreas(CITY).map((a) => a.id).sort()).toEqual(['p1', 'p2']);
+    expect(toggleArea(CITY, areas[4])).toBe('removed');
+    expect(names()).toEqual([]);
+    // An area whose middle a quarter already covers is not offered again.
+    addDistrict(CITY, sq(-0.5, -0.5, 3), { name: 'Drawn' });
+    expect(offeredAreas(CITY).map((a) => a.id).sort()).toEqual(['montreuil', 'p2']);
+  });
+
+  it('brings the people of a town taken in into the city, and lets them go with it', () => {
+    const city = () => useWorld.getState().doc!.cities[CITY];
+    const vincennes = { ...area('vincennes', 8, 4, 2, 1, 'Vincennes'), pop: 50_000 };
+    // The quarters the plan started with are the city's own: they change nothing.
+    addDistricts(CITY, [{ geom: sq(0, 0, 2), props: { name: 'Centre', pop: 400_000 } }]);
+    expect(city().pop).toBe(1_200_000);
+    expect(toggleArea(CITY, vincennes)).toBe('added');
+    expect(city().pop).toBe(1_250_000);
+    const id = Object.values(plan().districts).find((d) => d.src === 'vincennes')!.id;
+    expect(plan().districts[id]).toMatchObject({ pop: 50_000, joined: 50_000 });
+    // One step: undone, the town and its people leave together.
+    undo();
+    expect(city().pop).toBe(1_200_000);
+    expect(names()).toEqual(['Centre']);
+    redo();
+    expect(city().pop).toBe(1_250_000);
+    // Tapped out (or removed from its card), it takes them back.
+    expect(toggleArea(CITY, vincennes)).toBe('removed');
+    expect(city().pop).toBe(1_200_000);
+    deleteDistrict(CITY, Object.keys(plan().districts)[0]);
+    expect(city().pop).toBe(1_200_000);
+    // A town without a known population joins all the same.
+    expect(toggleArea(CITY, area('nowhere', 8, 6, 2, 1))).toBe('added');
+    expect(city().pop).toBe(1_200_000);
+  });
+
+  it('asks for the rail lines and the buses apart', () => {
+    const rail = transitQuery([X, Y, X + 0.1, Y + 0.1], 'rail');
+    expect(rail).toContain('subway|tram|light_rail|monorail');
+    expect(rail).toContain('RER');
+    expect(rail).not.toContain('bus');
+    const bus = transitQuery([X, Y, X + 0.1, Y + 0.1], 'bus');
+    expect(bus).toContain('bus|trolleybus');
+    expect(bus).not.toContain('subway');
   });
 });
 
@@ -437,7 +656,6 @@ describe('real districts from OpenStreetMap', () => {
   });
 
   it('offers arrondissements and neighbouring towns before the quarters inside them', () => {
-    const area = (id: string, level: number, x: number, y: number, s: number) => ({ id, name: id, level, geom: sq(x, y, s), area: s * s });
     const areas = [
       area('Paris', 8, 0, 0, 4),
       area('1er', 9, 0, 0, 2),

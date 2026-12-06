@@ -38,35 +38,31 @@ their code is kept under [`legacy/`](legacy/).
   region of its own (an island comes off exactly along its shore), selected and ready for
   *New country here*.
 - **Cities** (`C`): add, drag, rename, hide, set as capital.
-- **Open a city** (its bubble on the map, or its page) to see it up close on a street map and
-  rebuild it:
-  - **Districts**: opening a city collects its *real* quarters, arrondissements and the towns
-    right next to it from OpenStreetMap — just their shapes and names, once, then kept on the
-    device. What is offered first is the city's main cut (the arrondissements of Paris, not
-    the quarters inside them) and the towns around; finer sizes are one tap away. Click the
-    ones the city takes: every town added brings its own neighbours within reach, and a click
-    on any spot further out adds the town there, so the city grows as far as you like. Or
-    **draw** your own — a district drawn over others is cut out of them, with its share of their
-    people. Rename them, **number** them ("7 · Bassins à flot"), colour them, merge them, write
-    their lore. Set the city's population and share it among the districts.
-  - **Transit**: start from the **real network** — the metro, tram and suburban rail lines
-    (RER, S-Bahn…) that exist there, with their colours and stations, from OpenStreetMap; no
-    buses, no long-distance trains — then change it, or create metro, tram, train and bus
-    lines of your own: click the map to place the
-    stations one after the other (they take the name of the street or neighbourhood). Click a
-    line to add a stop on it, click a station of another line to make an interchange, drag
-    stations to move them. Lines sharing a stretch run side by side.
-  - A line can be a **circle line**; each one tells its length and the time it takes end to
-    end, and wears its name at its ends on the map. A district lists the lines that serve it;
-    the list of districts sorts by people, density or area; a search box finds any district,
-    station or line of a big city.
-  - **Colour by density** shades the districts by people per km²; *Picture of this view*
-    (background menu) saves the city as a PNG; `Delete` removes the selected district or
-    station; a real district tapped again leaves the city. The cities you built are listed
-    in the world panel.
-  - Four backgrounds: pale streets, full streets, dark, or blank (invented cities, offline).
-    The street map and the real districts need a connection; everything you make is saved with
-    the world, undone with `Ctrl+Z` and travels in the `.map` file.
+- **City plans**, right on the world map: pick a city and tap **Plan** (or *Create the plan* on
+  its page). Zoom in and its quarters, its transit lines and, closer still, its real streets are
+  drawn on the map itself — no separate screen. Only the cities you choose get a plan; each one
+  can be hidden, and the *Cities* page of the Map panel switches plans, quarters, transit,
+  streets and density on or off everywhere. Zoomed in on a city, a chip names it and toggles its
+  quarters and lines in one tap.
+  - **Quarters**: a new plan starts with the city's *real* quarters from OpenStreetMap (the
+    arrondissements of Paris, named as in the city — "17e Arrondissement", numbered 17 — and
+    called *Arrondissements* when they all say so). **Grow the city**: the towns around it show
+    dashed on the map; tap them in (or out again), every town taken brings its own neighbours
+    within reach, a tap further out fetches the town there — so the city grows commune by
+    commune as far as you like. Towns or finer quarters, one switch away. Or **draw** a quarter
+    of your own — drawn over others it is cut out of them, with its share of their people.
+    Rename, number, colour them, write their lore, share the city's population among them,
+    colour them by density.
+  - **Transit**: **Real lines** lists the metro, tram and suburban rail lines (RER, S-Bahn…)
+    that run there, from OpenStreetMap, with their colours, termini and stops — all ticked, untick
+    the ones you don't want — and the **buses** on demand. Or make your own metro, tram, train
+    or bus line: tap the map where its stations go (named after the nearest street), tap the line
+    to add a stop between two, tap another line's station for an interchange, drag a station to
+    move it. Hide lines one by one or a whole kind at once; lines sharing a stretch run side by
+    side; a line can be a circle line, and tells its length and ride time.
+  - Tap a quarter, a line or a station on the map for its card. Search finds them too.
+  - Everything is undone with `Ctrl+Z` (big removals say so, with an *Undo* button) and travels
+    in the `.map` file. The real quarters, lines and streets need a connection.
 - Populations travel with the land: they are stored per region and summed per country.
 - Living water: the sea is coloured by the real sea-floor depth (pale shelves, deep trenches) and its
   surface is a small GPU shader — drifting swell lit by the sun, with glints — that costs next to nothing
@@ -167,6 +163,9 @@ their code is kept under [`legacy/`](legacy/).
 - On a phone / the **Android app**: tap a `.map` in your file manager to open it in Earth Vision; touch
   buttons for pick-a-colour, whole-country fill and multi-select,
   the back button steps out of panels, and exports open the share sheet (save to Files, Drive, send…).
+  One bar along the bottom (the tools, the world, *More*: explore, tools, map, save & share) that fits
+  even 320 px screens; the map's own buttons (layers, globe) float at the top right; pages slide up from
+  the bottom and are dragged up to fill the screen or down to give the map back.
 
 ## Use it
 

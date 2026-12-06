@@ -7,8 +7,24 @@
     --above-bar: calc(var(--bar-bottom) + var(--bar-h) + 8px);
   }
 
-  /* The bottom bar replaces the desktop tool rail and the layer buttons. */
+  /* The bottom bar replaces the desktop tool rail; the map's own buttons (layers, globe) float at
+     the top right, where map apps keep them. */
   .layers-buttons {
+    position: fixed;
+    top: calc(max(10px, var(--sat)) + 64px);
+    right: calc(10px + var(--sar));
+    padding: 4px;
+    gap: 2px;
+    border-radius: 18px;
+    pointer-events: auto;
+  }
+  .layers-buttons .icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 14px;
+  }
+  /* A sheet pulled up to the top bar has the screen: the map's buttons step aside. */
+  .editor:has(.dock-bottom.full) :is(.layers-buttons, .plan-float, .compass) {
     display: none;
   }
   .phone-dock {
@@ -26,7 +42,10 @@
   .phone-dock > * {
     pointer-events: auto;
   }
+  /* Five tools, the world and More: the buttons shrink with the screen, so the bar fits the
+     narrowest phones (320 px) without losing a button. */
   .phonebar {
+    --tool: clamp(34px, calc((100vw - var(--sal) - var(--sar) - 76px) / 7), 46px);
     display: flex;
     align-items: center;
     gap: 2px;
@@ -38,35 +57,19 @@
   .phonebar .tools {
     position: relative;
     flex-direction: row;
+    gap: 3px;
     padding: 0;
     border-radius: 0;
   }
   .phonebar .tool-indicator {
     top: 0;
     left: 0;
-    transform: translateX(calc(var(--i, 0) * (var(--tool) + 4px)));
+    transform: translateX(calc(var(--i, 0) * (var(--tool) + 3px)));
   }
   .phonebar .icon-btn {
     width: var(--tool);
     height: var(--tool);
     border-radius: 15px;
-  }
-  /* Five tools and three buttons: slimmer on narrow phones so the bar fits. */
-  @media (max-width: 420px) {
-    .phonebar {
-      --tool: 37px;
-      gap: 0;
-      padding: 0 4px;
-    }
-    .phonebar .tools {
-      gap: 3px;
-    }
-    .phonebar .tool-indicator {
-      transform: translateX(calc(var(--i, 0) * (var(--tool) + 3px)));
-    }
-    .phonebar .phonebar-sep {
-      margin: 0 2px;
-    }
   }
   .phonebar-sep {
     width: 1px;
@@ -89,6 +92,12 @@
     gap: 10px;
     transform-origin: bottom right;
     animation: pop 0.34s var(--spring);
+  }
+  /* A sheet of text over a busy map: nearly opaque, whatever the theme's glass. */
+  .phone-more.glass {
+    background: rgba(13, 18, 30, 0.93);
+    -webkit-backdrop-filter: var(--blur-strong, blur(24px));
+    backdrop-filter: var(--blur-strong, blur(24px));
   }
   .phone-more .menu-label {
     padding: 0 4px 6px;
@@ -244,8 +253,22 @@
     border-radius: 24px;
     padding-bottom: 0;
   }
+  .dock-bottom {
+    transition:
+      height 0.32s var(--ease-out),
+      transform 0.32s var(--ease-out);
+    touch-action: none;
+  }
+  .dock-bottom .dock-scroll,
+  .dock-bottom .inspector-scroll {
+    touch-action: pan-y;
+  }
   .dock-bottom.peek {
     height: auto;
+  }
+  /* Dragged up: most of the screen, just under the top bar. */
+  .dock-bottom.full {
+    height: calc(100% - var(--above-bar) - max(10px, var(--sat)) - 62px);
   }
   .dock-bottom.peek .inspector-scroll,
   .dock-bottom.peek .dock-scroll {
@@ -344,13 +367,37 @@
   .snap-lines .segmented button {
     padding: 5px 4px;
   }
-  /* Map credits: a small "i" under the top bar instead of a strip along the bottom. */
+  /* Search results: as wide as the top bar, not the narrow search field, and over the map's
+     buttons. */
+  .topbar {
+    z-index: 10;
+  }
+  .topbar .search {
+    position: static;
+  }
+  .topbar .search-results {
+    top: 60px;
+    left: 0;
+    right: 0;
+    max-height: min(62vh, calc(100dvh - 220px));
+  }
+  .topbar .search-results button {
+    min-height: 46px;
+  }
+  /* The compass (when the map is turned) sits under the map buttons. */
+  .compass {
+    top: calc(max(10px, var(--sat)) + 64px + 96px);
+  }
+  /* Map credits: a small "i" in the corner just above the bar (the top left is for the city plan
+     chip, the top right for the map's buttons). */
   .editor .maplibregl-ctrl-bottom-left {
-    top: calc(max(10px, env(safe-area-inset-top)) + 60px);
-    bottom: auto;
+    top: auto;
+    left: auto;
+    right: calc(4px + var(--sar));
+    bottom: calc(var(--above-bar) - 4px);
   }
   .editor .maplibregl-ctrl-bottom-left .maplibregl-ctrl {
-    margin: 0 0 0 10px;
+    margin: 0 6px 0 0;
   }
 }
 @keyframes phone-up {

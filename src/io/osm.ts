@@ -1,5 +1,6 @@
-// Real administrative areas (towns, arrondissements, quarters…) around a city, from
-// OpenStreetMap through the Overpass API. They are offered as shapes to turn into districts.
+// Real administrative areas (towns, arrondissements, quarters…) around a city, and its real
+// transit lines, from OpenStreetMap through the Overpass API. Areas become the quarters of a city
+// plan; lines become its network.
 import type { Position } from 'geojson';
 import type { RegionGeom, TransitMode } from '../types';
 import { geomArea, labelPoint, pointInGeom } from '../geo/engine';
@@ -110,7 +111,7 @@ function inRing([x, y]: Position, ring: Position[]): boolean {
  * The shape of an OSM boundary relation. Its ways are simplified one by one before they are
  * joined: a way shared by two neighbours gives both the very same border, with no gap between.
  */
-export function relationGeom(rel: OsmRelation, tol = 2.5e-5): RegionGeom | null {
+export function relationGeom(rel: OsmRelation, tol = 4e-5): RegionGeom | null {
   const part = (role: string) =>
     joinRings(
       (rel.members ?? [])
@@ -232,7 +233,7 @@ function overpass<T extends { elements?: unknown[]; remark?: string }>(query: st
       const at = (preferred + started++) % SERVERS.length;
       const c = new AbortController();
       running.push(c);
-      const kill = setTimeout(() => c.abort(), 45_000);
+      const kill = setTimeout(() => c.abort(), 70_000);
       fetch(SERVERS[at], { method: 'POST', body: new URLSearchParams({ data: query }), signal: c.signal })
         .then(async (res) => {
           if (!res.ok) throw new Error(`${res.status}`);
@@ -266,7 +267,7 @@ const ADMIN = '["boundary"="administrative"]';
 const SMALL = '(if:length()<300000)';
 
 /** The administrative areas (levels 6–10) touching the box [west, south, east, north]. */
-export async function fetchAreas(box: [number, number, number, number], signal?: AbortSignal): Promise<Candidate[]> {
+async function fetchAreas(box: [number, number, number, number], signal?: AbortSignal): Promise<Candidate[]> {
   const [w, s, e, n] = box.map((v) => v.toFixed(5));
   return parseOverpass(await overpass(`[out:json][timeout:40];relation${ADMIN}["admin_level"~"^(6|7|8|9|10)$"](${s},${w},${n},${e})${SMALL};out geom;`, signal));
 }
@@ -327,14 +328,19 @@ export async function fetchTownAt(at: [number, number], signal?: AbortSignal): P
   return { town: `r${town.id}`, areas: parseOverpass(await overpass(townQuery(town, false), signal)) };
 }
 
-// ── Real rail network ────────────────────────────────────────────────────────
+// ── Real transit network ─────────────────────────────────────────────────────
 
 /** A real line: where it calls, in order. */
 export interface RealLine {
+  /** The OpenStreetMap relation of the variant that stands for it. */
   id: string;
   name: string;
   mode: TransitMode;
   color?: string;
+  /** Who runs it ("RATP", "TCL"…), told apart when two networks use the same number. */
+  network?: string;
+  /** Where it runs, from one end to the other ("Château de Vincennes → La Défense"). */
+  route?: string;
   stops: { name: string; lng: number; lat: number }[];
 }
 
@@ -347,7 +353,7 @@ interface OsmElement {
   members?: { type: string; ref: number; role?: string }[];
 }
 
-const RAIL: Record<string, TransitMode> = { subway: 'metro', tram: 'tram', light_rail: 'tram', train: 'train' };
+const MODES: Record<string, TransitMode> = { subway: 'metro', tram: 'tram', light_rail: 'tram', monorail: 'metro', train: 'train', bus: 'bus', trolleybus: 'bus' };
 
 /**
  * The lines in an Overpass answer of route relations and their stop nodes. A line is mapped once
@@ -359,7 +365,7 @@ export function parseRoutes(json: { elements?: OsmElement[] }): RealLine[] {
   const best = new Map<string, RealLine>();
   for (const e of json.elements ?? []) {
     const t = e.tags;
-    const mode = t && RAIL[t.route];
+    const mode = t && MODES[t.route];
     if (e.type !== 'relation' || !t || !mode) continue;
     const name = (t.ref || t.name || '').trim();
     if (!name) continue;
@@ -375,44 +381,47 @@ export function parseRoutes(json: { elements?: OsmElement[] }): RealLine[] {
       stops.push(stop);
     }
     if (stops.length < 2) continue;
-    const key = `${mode}:${name}`;
+    const network = (t.network || t.operator || '').trim() || undefined;
+    const key = `${mode}:${(network ?? '').toLowerCase()}:${name.toLowerCase()}`;
     const color = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(t.colour ?? '') ? t.colour.toUpperCase() : undefined;
+    const route = `${stops[0].name} → ${stops[stops.length - 1].name}`;
     const had = best.get(key);
-    if (!had || stops.length > had.stops.length) best.set(key, { id: `r${e.id}`, name, mode, color: color ?? had?.color, stops });
+    if (!had || stops.length > had.stops.length) best.set(key, { id: `r${e.id}`, name, mode, color: color ?? had?.color, network, route, stops });
     else if (!had.color && color) had.color = color;
   }
   const order: TransitMode[] = ['metro', 'tram', 'train', 'bus'];
   return [...best.values()].sort((a, b) => order.indexOf(a.mode) - order.indexOf(b.mode) || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
+/** What to look for: the rail lines (metro, tram, suburban trains), or the buses (many more, so asked apart). */
+export type TransitKind = 'rail' | 'bus';
+
 /**
- * The rail lines running through a box: metros, trams and light rail, and the suburban trains
- * (RER, S-Bahn, commuter lines) — not long-distance trains, not buses.
+ * The real lines running through a box [west, south, east, north]: metros, trams and light rail
+ * and the suburban trains (RER, S-Bahn, commuter lines) — not long-distance trains — or the buses
+ * and trolleybuses.
  */
-export async function fetchRail(box: [number, number, number, number], signal?: AbortSignal): Promise<RealLine[]> {
-  // Asked twice in a row for the same place (the panel closed and opened again): answered from memory.
-  const key = box.map((v) => v.toFixed(2)).join(',');
-  const known = railCache.get(key);
+export async function fetchTransit(box: [number, number, number, number], kind: TransitKind = 'rail', signal?: AbortSignal): Promise<RealLine[]> {
+  // Asked twice in a row for the same place (the picker closed and opened again): answered from memory.
+  const key = kind + ':' + box.map((v) => v.toFixed(2)).join(',');
+  const known = transitCache.get(key);
   if (known) return known;
-  const lines = await askRail(box, signal);
-  railCache.set(key, lines);
+  const lines = parseRoutes(await overpass(transitQuery(box, kind), signal));
+  transitCache.set(key, lines);
   return lines;
 }
-const railCache = new Map<string, RealLine[]>();
+const transitCache = new Map<string, RealLine[]>();
 
-async function askRail(box: [number, number, number, number], signal?: AbortSignal): Promise<RealLine[]> {
+export function transitQuery(box: [number, number, number, number], kind: TransitKind): string {
   const [w, s, e, n] = box.map((v) => v.toFixed(5));
   const b = `(${s},${w},${n},${e})`;
   const route = 'relation["type"="route"]';
-  return parseRoutes(
-    await overpass(
-      `[out:json][timeout:40];(` +
-        `${route}["route"~"^(subway|tram|light_rail)$"]${b};` +
-        `${route}["route"="train"]["network"~"RER|S-Bahn|Cercan|Rodalies|Overground",i]${b};` +
+  const find =
+    kind === 'bus'
+      ? `${route}["route"~"^(bus|trolleybus)$"]${b};`
+      : `${route}["route"~"^(subway|tram|light_rail|monorail)$"]${b};` +
+        `${route}["route"="train"]["network"~"RER|S-Bahn|Cercan|Rodalies|Overground|Transilien|Elizabeth",i]${b};` +
         `${route}["route"="train"]["passenger"~"suburban|urban"]${b};` +
-        `${route}["route"="train"]["service"="commuter"]${b};` +
-        `)->.r;.r out body;node(r.r);out body;`,
-      signal,
-    ),
-  );
+        `${route}["route"="train"]["service"="commuter"]${b};`;
+  return `[out:json][timeout:60];(${find})->.r;.r out body;node(r.r);out body;`;
 }

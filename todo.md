@@ -63,8 +63,12 @@
 - [x] Cities: real rail network import (metro, tram, RER), a city grows ring after ring, phone layout
 - [x] Cities up close: real or hand-drawn districts (numbered, populated, merged), metro / tram / train / bus lines with stations and interchanges, on a street map
 
+## Done (2.33)
+- [x] City plans on the world map: quarters, transit and streets drawn when zoomed in, for the cities given a plan; toggles per plan and per layer
+- [x] Grow a city commune by commune on the map; real lines picked one by one (buses on demand); stations dragged; old city views dropped from saves
+- [x] Phones: bottom bar fits 320 px, map buttons at the top right, grouped More sheet with Save & share, sheets dragged up or down, wide search results, Undo in toasts
+
 ## Next
-- [ ] Cities: show districts and lines on the world map when zoomed in
 - [ ] Wars & events: front lines and battles tied to dates on the timeline
 - [ ] Relief at zoom 6 (would need a finer source than Natural Earth)
 - [ ] Native desktop wrapper (Tauri) once a Rust toolchain is installed — the PWA covers offline use meanwhile

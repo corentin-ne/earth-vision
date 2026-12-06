@@ -101,17 +101,18 @@ interface Sidecar {
   marks?: Record<string, Mark>;
   overlays?: string[];
   timeline?: Era[];
-  plans?: Record<number, CityPlan>;
+  /** City plans (2.33 on). Files from older versions may still hold `plans`: those are not read. */
+  cityPlans?: Record<number, CityPlan>;
 }
 
 const OWNED = new Set([SIDECAR, 'country_simple.json', 'region_simple.json', 'city.json', 'water.json', 'map_info.json', 'alliance/alliances.json']);
 
-/** The plans of the cities that still exist and have something in them. */
+/** The plans of the cities that still exist (a plan is kept even while empty: the city was given one). */
 function cityPlans(plans: Record<number, CityPlan> | undefined, cities: Record<number, City>): Record<number, CityPlan> | undefined {
   const out: Record<number, CityPlan> = {};
   for (const [id, p] of Object.entries(plans ?? {})) {
-    if (!cities[Number(id)] || !p?.districts || !p.stations || !p.lines) continue;
-    if (Object.keys(p.districts).length || Object.keys(p.lines).length || p.unit) out[Number(id)] = p;
+    if (!cities[Number(id)] || !p || typeof p.districts !== 'object' || typeof p.stations !== 'object' || typeof p.lines !== 'object') continue;
+    out[Number(id)] = p;
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -255,7 +256,7 @@ export function importAmap(bytes: Uint8Array, fileName = 'World'): WorldBundle {
     marks: side?.marks,
     overlays: side?.overlays,
     timeline: side?.timeline?.length ? side.timeline : undefined,
-    plans: cityPlans(side?.plans, cities),
+    cityPlans: cityPlans(side?.cityPlans, cities),
     view: side?.view ?? (Number.isFinite(lastX) && Number.isFinite(lastY) ? { center: [lastX, lastY], zoom: Math.max(1.5, Number(settingsFile.last_zoom) || 2) } : undefined),
   };
   return { doc, geoms, flags, passthrough };
@@ -433,7 +434,7 @@ function buildSidecar(doc: WorldDoc): Sidecar {
     marks: doc.marks && Object.keys(doc.marks).length ? doc.marks : undefined,
     overlays: doc.overlays?.length ? doc.overlays : undefined,
     timeline: doc.timeline?.length ? doc.timeline : undefined,
-    plans: cityPlans(doc.plans, doc.cities),
+    cityPlans: cityPlans(doc.cityPlans, doc.cities),
   };
 }
 

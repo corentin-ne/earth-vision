@@ -41,6 +41,9 @@ import { measureImage } from '../world/flagShape';
 import { loadBarriers, barriers, naturalOn } from '../geo/barriers';
 import { activeNatural, blocked, claimUpToNature, cutAlongNature, reachable, finishSnapLasso, snapLines } from '../world/natural';
 import { islandsUnder, magnetize, paintLasso, paintStroke, separateLasso } from '../world/brush';
+import { CityLayer } from './cityLayer';
+import { setCamera } from './camera';
+import { usePlanUi } from '../world/planActions';
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -69,7 +72,11 @@ export class MapController {
   private clouds: CloudDeck | null = null;
   /** Animated winds and ocean currents. */
   private flow: FlowRenderer | null = null;
+  /** City plans, drawn over the land when zoomed in on a city that has one. */
+  readonly plans: CityLayer;
   private loaded = false;
+  /** A padding change waiting for the camera to stop moving. */
+  private padLater = false;
   private regionColor = new Map<number, string>();
   private gradient = new GradientState();
   /** False when the blending layers could not be set up: countries then keep one flat colour. */
@@ -120,6 +127,8 @@ export class MapController {
       refreshExpiredTiles: false,
     });
     this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
+    this.plans = new CityLayer(this.map);
+    setCamera({ zoom: () => this.map.getZoom(), inView: (p) => this.inView([p]), fitBox: (b, o) => this.fitBox(b, o) });
     this.map.on('load', () => this.onLoad());
     this.map.on('styleimagemissing', (e) => {
       // Placeholder until the real flag loads; avoids console noise.
@@ -139,8 +148,20 @@ export class MapController {
     const pad = { top: mobile ? 56 : 0, left: 0, bottom: Math.min(bottom, h * 0.6), right: Math.min(right, w * 0.6) };
     const cur = this.map.getPadding();
     if (cur.top === pad.top && cur.left === pad.left && cur.bottom === pad.bottom && cur.right === pad.right) return;
-    if (!this.loaded || this.map.isMoving()) {
+    if (!this.loaded) {
       this.map.setPadding(pad);
+      return;
+    }
+    // Setting the padding stops the camera: a flight under way (to what a panel just asked to
+    // show, say) would end where it is. The new padding waits for it to land.
+    if (this.map.isMoving()) {
+      if (!this.padLater) {
+        this.padLater = true;
+        this.map.once('moveend', () => {
+          this.padLater = false;
+          this.updatePadding();
+        });
+      }
       return;
     }
     // A panel opening or folding changes the padding, which would slide the map under the
@@ -194,6 +215,11 @@ export class MapController {
     this.unsubs.push(onFlagColors(() => this.recolorAll()));
     this.addOverlays();
     try {
+      this.plans.install('selection-halo', 'cities');
+    } catch (e) {
+      console.warn('city plans unavailable', e);
+    }
+    try {
       this.clouds = new CloudDeck(this.map);
       this.clouds.install('selection-halo');
     } catch (e) {
@@ -227,8 +253,12 @@ export class MapController {
         if (s.markSel !== p.markSel) this.syncMarks();
         if (s.drawKind !== p.drawKind && s.tool === 'draw') this.cancelDraw();
         if (s.doc?.overlays !== p.doc?.overlays) this.syncData();
+        if (s.planSel !== p.planSel || s.planEdit !== p.planEdit || s.layers !== p.layers) this.plans.sync();
+        if (s.planEdit !== p.planEdit) this.plans.applyLook(s.layers, s.mapStyle);
+        if (s.planEdit !== p.planEdit || s.layers.cityPlans !== p.layers.cityPlans) this.syncCities();
       }),
     );
+    this.unsubs.push(usePlanUi.subscribe((s, p) => (s.areas !== p.areas || s.level !== p.level) && this.plans.sync()));
     // The panel may have reported its size while the map was still loading.
     this.updatePadding();
     this.intro();
@@ -273,6 +303,7 @@ export class MapController {
   }
 
   destroy() {
+    setCamera(null);
     clearInterval(this.readyTimer);
     this.waves.stop();
     this.clouds?.destroy();
@@ -314,6 +345,7 @@ export class MapController {
     this.waves.configure(layers.waves, L);
     vis('graticule', layers.graticule);
     paint('graticule', 'line-color', L.graticule);
+    this.plans.applyLook(layers, mapStyle);
 
     const reliefOn = layers.relief && mapStyle !== 'plain';
     vis('relief', reliefOn);
@@ -564,6 +596,7 @@ export class MapController {
     this.syncOccupation();
     this.syncData();
     this.applyLook();
+    this.plans.sync();
     const v = get().doc?.view;
     if (v) this.map.jumpTo({ center: v.center, zoom: v.zoom, bearing: v.bearing ?? 0, pitch: v.pitch ?? 0 });
   }
@@ -587,7 +620,8 @@ export class MapController {
     if (c.geoms) this.syncBorders();
     else if (c.regions.size || c.countries.size) this.scheduleBorders();
     if (c.countries.size || c.regions.size) this.scheduleLabels();
-    if (c.cities) this.syncCities();
+    if (c.cities || c.plans) this.syncCities();
+    if (c.cities || c.plans) this.plans.sync();
     if (c.marks) this.syncMarks();
     if (c.regions.size || c.geoms) this.scheduleOccupation();
     if (c.alliances) this.recolorAll();
@@ -901,10 +935,12 @@ export class MapController {
   private syncCities() {
     const doc = get().doc;
     if (!doc) return;
+    // A city with a plan shown is marked with a ring, and gives way to its quarters up close.
+    const plans = get().layers.cityPlans || get().planEdit ? doc.cityPlans ?? {} : {};
     const features: Feature<Point>[] = Object.values(doc.cities).map((c) => ({
       type: 'Feature',
       id: c.id,
-      properties: { id: c.id, name: c.name, capital: c.capital, hidden: !!c.hidden, pop: c.pop ?? 0 },
+      properties: { id: c.id, name: c.name, capital: c.capital, hidden: !!c.hidden, pop: c.pop ?? 0, plan: !!plans[c.id] && !plans[c.id].hidden },
       geometry: { type: 'Point', coordinates: [c.lng, c.lat] },
     }));
     this.src('cities')?.setData(fc(features));
@@ -976,6 +1012,46 @@ export class MapController {
         ctx.stroke();
         ctx.beginPath();
         ctx.arc(s / 2, s / 2, s / 2 - 9, 0, Math.PI * 2);
+        ctx.fillStyle = '#c0283c';
+        ctx.fill();
+      }),
+      { pixelRatio: 2 },
+    );
+    // Cities with a plan: the same marks inside a teal ring, a sign there is more to see up close.
+    const ring = (ctx: CanvasRenderingContext2D, s: number) => {
+      ctx.beginPath();
+      ctx.arc(s / 2, s / 2, s / 2 - 2, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#17a589';
+      ctx.stroke();
+    };
+    this.map.addImage(
+      'city-plan',
+      make(30, (ctx, s) => {
+        ring(ctx, s);
+        ctx.beginPath();
+        ctx.arc(s / 2, s / 2, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#2a3142';
+        ctx.stroke();
+      }),
+      { pixelRatio: 2 },
+    );
+    this.map.addImage(
+      'capital-plan',
+      make(38, (ctx, s) => {
+        ring(ctx, s);
+        ctx.beginPath();
+        ctx.arc(s / 2, s / 2, s / 2 - 7, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#2a3142';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(s / 2, s / 2, s / 2 - 13, 0, Math.PI * 2);
         ctx.fillStyle = '#c0283c';
         ctx.fill();
       }),
@@ -1131,6 +1207,7 @@ export class MapController {
     // whatever was under way is finished all the same, so panning is never left switched off.
     m.on('touchcancel', () => this.onUp());
     m.on('touchmove', (e) => {
+      if (e.points.length === 1 && this.plans.drag(e as unknown as MapMouseEvent)) return;
       if (this.lasso && e.points.length === 1) this.extendLasso(e as unknown as MapMouseEvent);
       else if (this.sweep && e.points.length === 1) {
         this.extendSweep(e as unknown as MapMouseEvent);
@@ -1149,6 +1226,7 @@ export class MapController {
 
   private onMove(e: MapMouseEvent) {
     if (this.lasso) return this.extendLasso(e);
+    if (this.plans.drag(e)) return;
     if (this.pressed && !this.dragging && Math.hypot(e.point.x - this.pressed.x, e.point.y - this.pressed.y) > 4) {
       // A press on a name or a mark that moves: drag it.
       if (this.pressed.mark) this.dragging = { kind: 'mark', id: this.pressed.mark, at: null };
@@ -1164,6 +1242,12 @@ export class MapController {
     }
     if (get().snap?.drawing) {
       this.map.getCanvas().style.cursor = 'crosshair';
+      return;
+    }
+    if (get().planEdit) {
+      this.map.getCanvas().style.cursor = this.plans.move(e);
+      this.setHover(null);
+      this.onHover?.(null);
       return;
     }
     const { tool } = get();
@@ -1182,7 +1266,7 @@ export class MapController {
           fc(
             Object.values(doc.cities).map((x) => ({
               type: 'Feature',
-              properties: { id: x.id, name: x.name, capital: x.capital, hidden: !!x.hidden, pop: x.pop ?? 0 },
+              properties: { id: x.id, name: x.name, capital: x.capital, hidden: !!x.hidden, pop: x.pop ?? 0, plan: !!doc.cityPlans?.[x.id] && !doc.cityPlans[x.id].hidden },
               geometry: { type: 'Point', coordinates: x.id === c.id ? [e.lngLat.lng, e.lngLat.lat] : [x.lng, x.lat] },
             })),
           ),
@@ -1196,6 +1280,14 @@ export class MapController {
     const mark = tool === 'select' ? this.markAtPoint(e.point) : null;
     const label = tool === 'select' && !mark ? this.labelAtPoint(e.point) : null;
     const city = tool !== 'paint' && tool !== 'draw' && !mark ? this.cityAtPoint(e.point) : null;
+    // Up close in a city with a plan: its stations, lines and quarters.
+    const part = tool === 'select' && !mark && city == null ? this.plans.pick(e.point, [e.lngLat.lng, e.lngLat.lat]) : null;
+    if (part) {
+      this.setHover(null);
+      this.map.getCanvas().style.cursor = 'pointer';
+      this.onHover?.({ x: e.point.x, y: e.point.y, region: null, city: null, text: part.text });
+      return;
+    }
     const region = city == null && !mark ? this.regionAtPoint(e.point) : null;
     this.setHover(tool === 'split' || tool === 'draw' || tool === 'measure' || mark || label ? null : region);
     this.map.getCanvas().style.cursor =
@@ -1213,6 +1305,8 @@ export class MapController {
       this.dragJustEnded = false;
       return;
     }
+    // A city plan being worked on takes every tap.
+    if (get().planEdit) return this.plans.click(e);
     if (tool === 'select') {
       const mark = this.markAtPoint(e.point);
       if (mark) {
@@ -1226,6 +1320,13 @@ export class MapController {
         const c = doc.cities[city];
         select({ city, anchor: [c.lng, c.lat] });
         this.centerOn([c.lng, c.lat]);
+        return;
+      }
+      const part = this.plans.pick(e.point, [e.lngLat.lng, e.lngLat.lat]);
+      if (part) {
+        const { text: _text, ...planSel } = part;
+        select({});
+        useWorld.setState({ planSel });
         return;
       }
       const rid = this.regionAtPoint(e.point);
@@ -1283,6 +1384,7 @@ export class MapController {
   }
 
   private onDblClick(e: MapMouseEvent) {
+    if (get().planEdit) return void this.plans.dblclick(e);
     const { tool } = get();
     if (tool === 'split') {
       // The dblclick's two clicks already added the final point (twice).
@@ -1305,6 +1407,11 @@ export class MapController {
     if (!doc) return;
     const oe = e.originalEvent as MouseEvent;
     if (oe && 'button' in oe && oe.button !== 0) return;
+    // Editing a line: a station pressed is picked up, to be dragged to its new spot.
+    if (get().planEdit && this.plans.down(e)) {
+      e.preventDefault();
+      return;
+    }
     if (get().snap?.drawing) {
       e.preventDefault();
       this.lasso = { pts: [[e.lngLat.lng, e.lngLat.lat]], last: [e.point.x, e.point.y] };
@@ -1394,6 +1501,11 @@ export class MapController {
 
   private onUp() {
     this.pressed = null;
+    if (this.plans.up()) {
+      // The click that ends the drag is not a new stop.
+      this.dragJustEnded = true;
+      setTimeout(() => (this.dragJustEnded = false), 50);
+    }
     if (this.dragging) {
       const d = this.dragging;
       this.dragging = null;
@@ -1677,6 +1789,12 @@ export class MapController {
       else if (e.key === 'Backspace') this.undoDrawPoint();
     }
     if (get().tool === 'measure' && !isTyping(e) && e.key === 'Backspace') this.undoDrawPoint();
+    if (get().planEdit?.mode === 'draw' && !isTyping(e)) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.plans.finishDraft();
+      } else if (e.key === 'Backspace') this.plans.undoDraftPoint();
+    }
     if (get().tool === 'split' && !isTyping(e)) {
       if (e.key === 'Enter') this.finishSplit();
       else if (e.key === 'Escape') this.cancelDraw();
@@ -1706,6 +1824,23 @@ export class MapController {
       ],
       { padding: pad, maxZoom, duration: 900 },
     );
+  }
+
+  /** Frames a box [west, south, east, north] in the visible part of the map, zoomed between `minZoom` and `maxZoom`. */
+  fitBox(b: [number, number, number, number], { minZoom = 0, maxZoom = 14, animate = true }: { minZoom?: number; maxZoom?: number; animate?: boolean } = {}) {
+    const c = this.map.getContainer();
+    const pad = Math.min(60, Math.min(c.clientWidth, c.clientHeight) / 10);
+    const cam = this.map.cameraForBounds(
+      [
+        [b[0], b[1]],
+        [b[2], b[3]],
+      ],
+      { padding: pad },
+    );
+    if (!cam?.center) return;
+    const zoom = Math.min(maxZoom, Math.max(minZoom, cam.zoom ?? minZoom));
+    if (animate) this.map.flyTo({ center: cam.center, zoom, bearing: 0, pitch: 0, duration: 1300, essential: true });
+    else this.map.jumpTo({ center: cam.center, zoom, bearing: 0, pitch: 0 });
   }
 
   /** Glides `p` to the middle of the part of the map the panels leave visible (zoom unchanged). */
