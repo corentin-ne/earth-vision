@@ -74,11 +74,11 @@ describe('advanced tools', () => {
     expect(after).toBeCloseTo(before, 6);
   });
 
-  it('removes empty countries and picks capitals', () => {
+  it('removes empty countries and picks capitals', async () => {
     loadWorld(world());
     expect(removeEmptyCountries()).toBe(1);
     expect(doc().countries.CCC).toBeUndefined();
-    expect(assignCapitals()).toBe(1);
+    expect(await assignCapitals()).toBe(1);
     expect(doc().countries.AAA.capital).toBe(1); // the bigger city inside AAA
   });
 });

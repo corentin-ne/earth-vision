@@ -4,6 +4,7 @@ import { unionGeoms } from './repair';
 import type { GeometryCollection, MultiPolygon as TopoMultiPolygon, Polygon as TopoPolygon, Topology } from 'topojson-specification';
 import type { Feature, FeatureCollection, MultiLineString, MultiPolygon, Position } from 'geojson';
 import polylabel from 'polylabel';
+import { pathLength } from './measure';
 import type { LngLat, RegionGeom } from '../types';
 
 type TopoRegion = (TopoPolygon | TopoMultiPolygon) & { id: number };
@@ -18,6 +19,12 @@ function isSeam(arc: Position[]): boolean {
     if (!lng180 && !pole) return false;
   }
   return true;
+}
+
+/** See GeoEngine.frontier. '' is unclaimed land. */
+export interface Frontier {
+  coastKm: number;
+  with: Map<string, { km: number; ours: Set<number>; theirs: Set<number> }>;
 }
 
 export interface BorderLines {
@@ -71,6 +78,7 @@ export class GeoEngine {
     }
     this.arcSides = sides;
     this.adjacency = null;
+    this.arcBoxes = null;
     this.seams = new Uint8Array(topo.arcs.length);
     topo.arcs.forEach((arc, i) => (this.seams[i] = isSeam(arc as Position[]) ? 1 : 0));
     this.version++;
@@ -192,6 +200,125 @@ export class GeoEngine {
       if ((a(x) && b(y)) || (a(y) && b(x))) out.push(arcs[i] as LngLat[]);
     }
     return out;
+  }
+
+  /**
+   * What lies around a country: for each neighbouring owner the length of the shared border (km)
+   * and the regions along it on both sides, and the length of its coast. Seams in the data
+   * (antimeridian, south pole) are not borders.
+   */
+  frontier(cid: string, owner: (rid: number) => string): Frontier {
+    const out: Frontier = { coastKm: 0, with: new Map() };
+    if (!this.topo) return out;
+    const sides = this.arcSides;
+    const arcs = this.topo.arcs as Position[][];
+    const add = (ours: number, theirs: number, km: number) => {
+      const other = owner(theirs);
+      let f = out.with.get(other);
+      if (!f) out.with.set(other, (f = { km: 0, ours: new Set(), theirs: new Set() }));
+      f.km += km;
+      f.ours.add(ours);
+      f.theirs.add(theirs);
+    };
+    const open: number[] = [];
+    for (let i = 0; i < arcs.length; i++) {
+      if (this.seams[i]) continue;
+      const a = sides[i * 2];
+      const b = sides[i * 2 + 1];
+      const inA = a !== -1 && owner(a) === cid;
+      const inB = b !== -1 && owner(b) === cid;
+      if (inA === inB) continue;
+      const ours = inA ? a : b;
+      const theirs = inA ? b : a;
+      if (theirs === -1) open.push(i);
+      else add(ours, theirs, pathLength(arcs[i] as LngLat[]));
+    }
+    // An edge with nothing on the other side is a coast, unless it runs alongside another
+    // region's edge: then it is a seam in the data (two sources that don't quite meet).
+    const across = this.across(open);
+    for (const i of open) {
+      const km = pathLength(arcs[i] as LngLat[]);
+      const t = across.get(i);
+      if (t === undefined) out.coastKm += km;
+      else if (owner(t) !== cid) add(sides[i * 2], t, km);
+    }
+    return out;
+  }
+
+  private arcBoxes: Float64Array | null = null;
+
+  /**
+   * For edges with nothing on their other side: the region whose own open edge runs within about
+   * a kilometre of most of it, if any.
+   */
+  private across(open: number[]): Map<number, number> {
+    const found = new Map<number, number>();
+    if (!open.length || !this.topo) return found;
+    const arcs = this.topo.arcs as Position[][];
+    const sides = this.arcSides;
+    if (!this.arcBoxes) {
+      const bx = new Float64Array(arcs.length * 4);
+      arcs.forEach((arc, i) => {
+        let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const [x, y] of arc) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+        bx.set([x0, y0, x1, y1], i * 4);
+      });
+      this.arcBoxes = bx;
+    }
+    const bx = this.arcBoxes;
+    const E = 0.02; // degrees, about two kilometres
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const i of open) {
+      x0 = Math.min(x0, bx[i * 4] - E);
+      y0 = Math.min(y0, bx[i * 4 + 1] - E);
+      x1 = Math.max(x1, bx[i * 4 + 2] + E);
+      y1 = Math.max(y1, bx[i * 4 + 3] + E);
+    }
+    const mine = new Set(open);
+    const cell = (x: number, y: number) => (Math.floor(x / E) + 20000) * 40000 + Math.floor(y / E) + 20000;
+    const grid = new Map<number, { x: number; y: number; r: number }[]>();
+    for (let j = 0; j < arcs.length; j++) {
+      if (mine.has(j) || this.seams[j] || sides[j * 2 + 1] !== -1) continue;
+      if (bx[j * 4] > x1 || bx[j * 4 + 2] < x0 || bx[j * 4 + 1] > y1 || bx[j * 4 + 3] < y0) continue;
+      const r = sides[j * 2];
+      for (const [x, y] of arcs[j]) {
+        if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+        const k = cell(x, y);
+        const l = grid.get(k);
+        if (l) l.push({ x, y, r });
+        else grid.set(k, [{ x, y, r }]);
+      }
+    }
+    if (!grid.size) return found;
+    for (const i of open) {
+      const arc = arcs[i];
+      const self = sides[i * 2];
+      const n = Math.min(8, arc.length);
+      const votes = new Map<number, number>();
+      for (let s = 0; s < n; s++) {
+        const [x, y] = arc[Math.round((s * (arc.length - 1)) / Math.max(1, n - 1))];
+        let hit = -1;
+        let best = E * E;
+        for (let dx = -1; dx <= 1; dx++)
+          for (let dy = -1; dy <= 1; dy++)
+            for (const p of grid.get(cell(x + dx * E, y + dy * E)) ?? []) {
+              if (p.r === self) continue;
+              const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+              if (d <= best) [best, hit] = [d, p.r];
+            }
+        if (hit !== -1) votes.set(hit, (votes.get(hit) ?? 0) + 1);
+      }
+      let top = -1;
+      let most = 0;
+      for (const [r, v] of votes) if (v > most) [top, most] = [r, v];
+      if (most * 2 >= n) found.set(i, top);
+    }
+    return found;
   }
 
   /** All regions bordering any region in the set (excluding the set itself). */

@@ -19,3 +19,6 @@ legacy/next-prototype/public/countries.geojson
 
 # Android signing key (backed up locally, provided to CI as secrets)
 /.signing
+
+# Personal worlds, never committed
+/private

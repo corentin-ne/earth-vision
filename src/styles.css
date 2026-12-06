@@ -3723,3 +3723,9 @@ input.num-field {
 .year-input {
   width: 84px;
 }
+
+/* Good news in the same place as errors: a world built into the app was added. */
+.error-box.notice-box {
+  border-color: rgba(70, 170, 100, 0.55);
+  background: rgba(70, 170, 100, 0.12);
+}

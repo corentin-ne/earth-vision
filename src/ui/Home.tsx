@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { WorldBundle, WorldDoc, WorldMeta } from '../types';
+import { addBundledWorld } from '../io/bundled';
 import { listWorlds, deleteWorld, loadBundle, loadDoc, renameWorld, duplicateWorld, loadThumbs, saveThumb, mainWorld, storageUsage } from '../io/db';
 import { readWorldFile, downloadMap } from '../io/files';
 import { loadEarth } from '../io/earth';
@@ -10,7 +11,7 @@ import { seeded } from '../world/names';
 import { UpdateRow } from './Updates';
 import { Icon, type IconName } from './icons';
 import { isNative } from '../native';
-import { fmtAgo, fmtBytes, fmtCompact, fmtInt } from '../util';
+import { canShareFiles, fmtAgo, fmtBytes, fmtCompact, fmtInt, type SaveHow } from '../util';
 
 type Sort = 'recent' | 'name' | 'size';
 
@@ -21,6 +22,7 @@ export function Home({ onOpen, busy }: { onOpen: (b: WorldBundle, isNew: boolean
   const [drag, setDrag] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
   const [newMenu, setNewMenu] = useState(false);
@@ -54,6 +56,12 @@ export function Home({ onOpen, busy }: { onOpen: (b: WorldBundle, isNew: boolean
   };
   useEffect(() => {
     refresh();
+    addBundledWorld().then((title) => {
+      if (!title) return;
+      setMainId(mainWorld.get());
+      setNotice(`${title}, built into this app, was added to your worlds. Your other worlds are unchanged.`);
+      refresh();
+    });
     return () => setThumbs((prev) => (Object.values(prev).forEach((u) => URL.revokeObjectURL(u)), {}));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -113,11 +121,11 @@ export function Home({ onOpen, busy }: { onOpen: (b: WorldBundle, isNew: boolean
         setWorking(null);
       }
     },
-    exportMap: async (w) => {
+    exportMap: async (w, how = 'save') => {
       setWorking(`Exporting ${w.title}…`);
       try {
         const b = await loadBundle(w.id);
-        if (b) await downloadMap(b);
+        if (b) await downloadMap(b, how);
       } catch (e) {
         setError('Export failed: ' + (e as Error).message);
       } finally {
@@ -251,6 +259,14 @@ export function Home({ onOpen, busy }: { onOpen: (b: WorldBundle, isNew: boolean
           <input ref={fileRef} type="file" accept={isNative ? undefined : '.map,.cmaps,application/zip,*/*'} hidden onChange={(e) => onFiles(e.target.files)} />
         </header>
 
+        {notice && (
+          <div className="error-box notice-box">
+            {notice}
+            <button className="icon-btn" onClick={() => setNotice(null)} title="Dismiss">
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+        )}
         {error && (
           <div className="error-box">
             {error}
@@ -328,7 +344,7 @@ interface WorldActions {
   open: (w: WorldMeta) => void;
   rename: (w: WorldMeta, title: string) => void;
   duplicate: (w: WorldMeta) => void;
-  exportMap: (w: WorldMeta) => void;
+  exportMap: (w: WorldMeta, how?: SaveHow) => void;
   remove: (w: WorldMeta) => void;
   setMain: (w: WorldMeta) => void;
 }
@@ -470,7 +486,7 @@ function Hero({ w, thumb, pinned, actions }: { w: WorldMeta; thumb?: string; pin
             <Icon name="play" size={15} /> Continue
           </button>
           <button className="btn" onClick={() => actions.exportMap(w)} title="Download as an A+ compatible .map">
-            <Icon name="download" size={15} /> Export .map
+            <Icon name="download" size={15} /> Download .map
           </button>
           <CardMenu w={w} actions={actions} onRename={() => setEditing(true)} isMain />
         </div>
@@ -570,7 +586,8 @@ function CardMenu({ w, actions, onRename, isMain }: { w: WorldMeta; actions: Wor
           {!isMain && item('star', 'Make main map', () => actions.setMain(w))}
           {item('edit', 'Rename', onRename)}
           {item('copy', 'Duplicate', () => actions.duplicate(w))}
-          {!isMain && item('download', 'Export .map', () => actions.exportMap(w))}
+          {!isMain && item('download', 'Download .map', () => actions.exportMap(w))}
+          {canShareFiles() && item('share', 'Share .map…', () => actions.exportMap(w, 'share'))}
           {confirm ? (
             <div className="confirm-row">
               <span>Delete for good?</span>

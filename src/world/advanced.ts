@@ -1,13 +1,14 @@
 // Whole-world maintenance operations behind the "Advanced" menu. Each one is a single undo step.
 import type { City, Country, Region } from '../types';
 import { useWorld, commit, engine, countryAggregates, changeHands, toast } from './store';
-import { labelPoint, pointInGeom, bbox, geomArea } from '../geo/engine';
+import { labelPoint, geomArea } from '../geo/engine';
 import { loadCoastline, snapCoasts } from '../geo/coast';
 import { loadEarthData } from '../io/earth';
 import { buildPopulationModel, estimatePopulation, type PopulationModel } from './population';
 import { distributeByArea } from './stats';
 import { randomFlag } from './flagGen';
 import { iso2 } from './flags';
+import { cityOwnersOf } from './owners';
 import { uid, fmtCompact } from '../util';
 
 const get = useWorld.getState;
@@ -134,20 +135,36 @@ export function autoColor(): void {
   commit('Recolour the map', { countries });
 }
 
-/** Gives every country without a capital its biggest city inside its borders. */
-export function assignCapitals(): number {
+/**
+ * Gives every country without a capital a city inside its borders: on a world drawn over the real
+ * Earth, a real capital if it holds one (the biggest), else its biggest city — sizes from the
+ * real city at the same place when the world's cities have no population of their own.
+ */
+export async function assignCapitals(): Promise<number> {
   const doc = get().doc;
   if (!doc) return 0;
   const owner = cityOwners();
-  const best: Record<string, City> = {};
+  const real = await realCities();
+  const near = (c: City) => {
+    let best: { pop: number; capital?: boolean } | null = null;
+    for (const r of real) if (Math.abs(r.lat - c.lat) < 0.2 && Math.abs(r.lng - c.lng) < 0.25 && (!best || r.pop > best.pop)) best = r;
+    return best;
+  };
+  // A real capital outranks any other city; then the population.
+  const rank = (c: City) => {
+    const r = near(c);
+    return (r?.capital ? 1e12 : 0) + (c.pop ?? r?.pop ?? 0);
+  };
+  const best: Record<string, [City, number]> = {};
   for (const c of Object.values(doc.cities)) {
     const cid = owner[c.id];
     if (!cid || doc.countries[cid]?.capital != null) continue;
-    if (!best[cid] || (c.pop ?? 0) > (best[cid].pop ?? 0)) best[cid] = c;
+    const v = rank(c);
+    if (!best[cid] || v > best[cid][1]) best[cid] = [c, v];
   }
   const countries: Record<string, Country> = {};
   const cities: Record<number, City> = {};
-  for (const [cid, c] of Object.entries(best)) {
+  for (const [cid, [c]] of Object.entries(best)) {
     countries[cid] = { ...doc.countries[cid], capital: c.id };
     cities[c.id] = { ...c, capital: true };
   }
@@ -156,19 +173,23 @@ export function assignCapitals(): number {
   return n;
 }
 
-/** Country of each city, from where it stands. */
+/** Today's big cities (with their capitals), for worlds drawn over the real Earth; none otherwise. */
+async function realCities(): Promise<{ lng: number; lat: number; pop: number; capital?: boolean }[]> {
+  const doc = get().doc;
+  if (!doc || !Object.values(doc.cities).some((c) => c.pop == null)) return [];
+  try {
+    const { loadEarthIndex, overRealEarth } = await import('./origins');
+    const ix = await loadEarthIndex();
+    return overRealEarth(ix, doc) ? ix.cities : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Country of each city, from where it stands (see cityOwnersOf). */
 export function cityOwners(): Record<number, string> {
   const { doc, geoms } = get();
-  const out: Record<number, string> = {};
-  if (!doc) return out;
-  const boxes = Object.values(doc.regions)
-    .filter((r) => geoms[r.id])
-    .map((r) => [r, bbox(geoms[r.id])] as const);
-  for (const c of Object.values(doc.cities)) {
-    const hit = boxes.find(([r, b]) => c.lng >= b[0] && c.lng <= b[2] && c.lat >= b[1] && c.lat <= b[3] && pointInGeom([c.lng, c.lat], geoms[r.id]));
-    if (hit?.[0].cid) out[c.id] = hit[0].cid;
-  }
-  return out;
+  return doc ? cityOwnersOf(doc, geoms) : {};
 }
 
 /** Removes countries that own no land any more. */

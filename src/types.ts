@@ -224,7 +224,60 @@ export interface WorldDoc {
   timeline?: Era[];
   /** City id → its plan (quarters and transit), for the cities given one. */
   cityPlans?: Record<number, CityPlan>;
+  /**
+   * The world's premise, its "bible": what changed in history and the rules every story keeps to
+   * ("France reaches the Rhine and speaks French on both banks"). Shown in the encyclopedia and
+   * handed to Claude with every request for lore.
+   */
+  bible?: string;
+  /** Proposed changes to review one by one (accept, refuse, later), with what each would do. */
+  proposals?: ProposalBook;
   view?: ViewState;
+}
+
+/** Where a proposal stands: no status means it is still to review. */
+export type ProposalStatus = 'accepted' | 'refused' | 'later';
+
+/**
+ * One proposed change: what it is and why (`body`, markdown), and what it does to the map
+ * (`actions`, one per line: "MOVE 12,13 -> ABC", "CARVE 7 | Name | lng,lat …", "RENAME REGION 7 -> Name"…).
+ */
+export interface Proposal {
+  /** "A-5": the part letter, then the number. */
+  id: string;
+  title: string;
+  /** The heading it sits under in its part ("Arabie"). */
+  group?: string;
+  body: string;
+  actions: string[];
+  /**
+   * What must be accepted first: each entry is an item id, or alternatives ("D-9|I-34": either).
+   * Until then the item is locked.
+   */
+  needs?: string[];
+  /** A variant of another item ("J-5b" of "J-5"): accepting one locks the others. */
+  variantOf?: string;
+  /** Items that do the same land another way: accepting either locks the other. */
+  excludes?: string[];
+  confidence?: 'high' | 'medium' | 'low';
+  status?: ProposalStatus;
+  /** Accepted when the world was made, with nothing to take back. */
+  built?: boolean;
+  /** When accepted: what takes it back off the map, and how the touched places looked right after. */
+  applied?: { undo: Patch; print: string; at: number };
+}
+
+export interface ProposalBook {
+  title: string;
+  /** What the whole set is about, shown above the list. */
+  intro?: string;
+  /** Part letter → its title and introduction. */
+  parts: Record<string, { title: string; intro?: string }>;
+  items: Proposal[];
+  /** Regions that proposals created, by the name the actions use ("@Rio Arriba" → 5667). */
+  named?: Record<string, number>;
+  /** Regions merged into another: old id → the id that holds them now. */
+  merged?: Record<number, number>;
 }
 
 export interface WorldBundle {
@@ -245,4 +298,8 @@ export interface Patch {
   marks?: Record<string, Mark | null>;
   timeline?: Record<string, Era | null>;
   cityPlans?: Record<number, CityPlan | null>;
+  /** The world's premise ('' clears it). */
+  bible?: string;
+  /** The proposals, replaced whole (null removes them). */
+  proposals?: ProposalBook | null;
 }

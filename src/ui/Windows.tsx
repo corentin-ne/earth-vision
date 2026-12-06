@@ -12,13 +12,38 @@ import { fmtArea, fmtCompact, fmtInt } from '../util';
 
 // ── Window frame ─────────────────────────────────────────────────────────────
 
-export function Window({ icon, title, onClose, children, wide }: { icon: IconName; title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Window({
+  icon,
+  title,
+  onClose,
+  children,
+  wide,
+  className,
+  startFull,
+}: {
+  icon: IconName;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+  className?: string;
+  startFull?: boolean;
+}) {
+  // Any window can take the whole screen, to read or work without the map behind.
+  const [full, setFull] = useState(!!startFull);
   return (
-    <div className="modal-back" onClick={onClose}>
-      <div className={'modal glass' + (wide ? ' wide' : '')} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+    <div className={'modal-back' + (full ? ' full' : '')} onClick={onClose}>
+      <div
+        className={'modal glass' + (wide ? ' wide' : '') + (full ? ' full' : '') + (className ? ' ' + className : '')}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.key === 'Escape' && onClose()}
+      >
         <div className="modal-head">
           <Icon name={icon} />
           <h2 className="grow">{title}</h2>
+          <button className="icon-btn hide-phone" onClick={() => setFull(!full)} title={full ? 'Back to a window' : 'Full screen'}>
+            <Icon name={full ? 'shrink' : 'expand'} />
+          </button>
           <button className="icon-btn" onClick={onClose} title="Close (Esc)">
             <Icon name="x" />
           </button>

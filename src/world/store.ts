@@ -11,6 +11,7 @@ import { rescale } from './stats';
 import { uid } from '../util';
 import { mergeReal, pieceReal, renamed } from './lists';
 import { migrateDoc } from './migrate';
+import { cityOwnersOf } from './owners';
 
 export type Tool = 'select' | 'paint' | 'split' | 'city' | 'draw' | 'measure';
 /** What the Draw tool makes: new land, a kind of line, a name or a pin. */
@@ -124,6 +125,7 @@ export interface ChangeSet {
   marks: boolean;
   /** Districts and transit networks of the cities. */
   plans?: boolean;
+  proposals?: boolean;
   all: boolean;
 }
 
@@ -227,6 +229,14 @@ export interface State {
   seaLevel: number;
   /** The culture-based name generator window. */
   namesOpen: boolean;
+  /** "Write lore with Claude", open on a country (or on the whole world); null when closed. */
+  claudeFor: { cid?: string; cids?: string[]; change?: string } | null;
+  /** The encyclopedia, open on a country's article ('' for the list); null when closed. */
+  encyclopedia: string | null;
+  /** The proposals window, open on an item ('' for none); null when closed. */
+  proposalsOpen: string | null;
+  /** A proposal shown on the map, to keep or drop: its undo step (null when it changed nothing). */
+  proposalPreview: { id: string; group: string | null; problems: string[]; named: Record<string, number>; merged: Record<number, number> } | null;
   /** While a poster of one country or a few regions is made: everything else fades to grey. */
   posterFocus: { cid?: string; regions?: number[] } | null;
 }
@@ -339,6 +349,10 @@ export const useWorld = create<State>(() => ({
   seaLevel: 0,
   posterFocus: null,
   namesOpen: false,
+  claudeFor: null,
+  encyclopedia: null,
+  proposalsOpen: null,
+  proposalPreview: null,
 }));
 
 useWorld.subscribe((s, prev) => {
@@ -375,12 +389,15 @@ function apply(patch: Patch): { inv: Patch; changes: ChangeSet } {
   let marks = doc.marks ?? {};
   let timeline = doc.timeline;
   let plans = doc.cityPlans;
+  let bible = doc.bible;
+  let proposals = doc.proposals;
 
   if (patch.regions) {
     regions = { ...regions };
     inv.regions = {};
     for (const [k, v] of Object.entries(patch.regions)) {
       const id = Number(k);
+      if (v) idFloor = Math.max(idFloor, id + 1);
       inv.regions[id] = regions[id] ?? null;
       if (regions[id]) changes.countries.add(regions[id].cid);
       if (v) {
@@ -467,8 +484,17 @@ function apply(patch: Patch): { inv: Patch; changes: ChangeSet } {
     }
     changes.plans = true;
   }
+  if (patch.bible !== undefined) {
+    inv.bible = doc.bible ?? '';
+    bible = patch.bible || undefined;
+  }
+  if (patch.proposals !== undefined) {
+    inv.proposals = doc.proposals ?? null;
+    proposals = patch.proposals ?? undefined;
+    changes.proposals = true;
+  }
   changes.countries.delete('');
-  const nextDoc: WorldDoc = { ...doc, regions, countries, cities, alliances, marks, timeline, cityPlans: plans, meta: { ...doc.meta, modified: Date.now() } };
+  const nextDoc: WorldDoc = { ...doc, regions, countries, cities, alliances, marks, timeline, cityPlans: plans, bible, proposals, meta: { ...doc.meta, modified: Date.now() } };
   set({ doc: nextDoc, geoms, geomVersion: patch.geoms ? s.geomVersion + 1 : s.geomVersion });
   return { inv, changes };
 }
@@ -479,6 +505,10 @@ function mergeInverse(a: Patch, b: Patch): Patch {
   for (const key of ['regions', 'countries', 'cities', 'geoms', 'alliances', 'marks', 'timeline', 'cityPlans'] as const) {
     if (a[key] || b[key]) out[key] = { ...(b[key] as object), ...(a[key] as object) } as never;
   }
+  const bible = a.bible ?? b.bible;
+  if (bible !== undefined) out.bible = bible;
+  if (a.proposals !== undefined) out.proposals = a.proposals;
+  else if (b.proposals !== undefined) out.proposals = b.proposals;
   return out;
 }
 
@@ -488,6 +518,10 @@ function mergeForward(a: Patch, b: Patch): Patch {
   for (const key of ['regions', 'countries', 'cities', 'geoms', 'alliances', 'marks', 'timeline', 'cityPlans'] as const) {
     if (a[key] || b[key]) out[key] = { ...(a[key] as object), ...(b[key] as object) } as never;
   }
+  const bible = b.bible ?? a.bible;
+  if (bible !== undefined) out.bible = bible;
+  if (b.proposals !== undefined) out.proposals = b.proposals;
+  else if (a.proposals !== undefined) out.proposals = a.proposals;
   return out;
 }
 
@@ -531,6 +565,29 @@ function relabel(touched: Set<string>, regions: Record<number, Region>, countrie
   return countries;
 }
 
+/**
+ * While set, every commit joins this history group, whatever group it asks for: a proposal's
+ * actions (cuts, merges, transfers, renames…) become one undo step. See `inGroup`.
+ */
+let forcedGroup: string | null = null;
+
+/**
+ * Runs `fn` with every commit it makes joined into one undo step, labelled `label`. The step
+ * stays open afterwards (a later commit with the same group still joins it) until `endGroup`.
+ */
+export async function inGroup<T>(group: string, label: string, fn: () => T | Promise<T>): Promise<T> {
+  const before = forcedGroup;
+  forcedGroup = group;
+  try {
+    return await fn();
+  } finally {
+    forcedGroup = before;
+    const past = get().past;
+    const top = past[past.length - 1];
+    if (top?.group === group) set({ past: [...past.slice(0, -1), { ...top, label }] });
+  }
+}
+
 /** Countries whose labels wait for the end of the paint stroke (see commit's `deferLabels`). */
 const pendingLabels = new Set<string>();
 
@@ -542,6 +599,7 @@ const pendingLabels = new Set<string>();
 export function commit(label: string, patch: Patch, opts: { group?: string; deferLabels?: boolean } = {}) {
   const doc = get().doc;
   if (!doc) return;
+  if (forcedGroup) opts = { ...opts, group: forcedGroup };
   if (get().present) {
     toast('This is the past: go back to the present to change the world', 'error');
     return;
@@ -564,8 +622,8 @@ export function commit(label: string, patch: Patch, opts: { group?: string; defe
   if (patch.geoms) {
     const g = apply({ geoms: patch.geoms });
     const rest = withDerived({ regions: patch.regions, countries: patch.countries, cities: patch.cities, geoms: patch.geoms });
-    const r = apply({ regions: rest.regions, countries: rest.countries, cities: rest.cities, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, cityPlans: patch.cityPlans });
-    full = { ...rest, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, cityPlans: patch.cityPlans };
+    const r = apply({ regions: rest.regions, countries: rest.countries, cities: rest.cities, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, cityPlans: patch.cityPlans, bible: patch.bible, proposals: patch.proposals });
+    full = { ...rest, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, cityPlans: patch.cityPlans, bible: patch.bible, proposals: patch.proposals };
     inv = mergeInverse(g.inv, r.inv);
     changes = { ...r.changes, geoms: true, regions: new Set([...g.changes.regions, ...r.changes.regions]) };
   } else if (opts.deferLabels && opts.group && patch.regions) {
@@ -600,21 +658,23 @@ export function endGroup() {
   const past = get().past;
   const top = past[past.length - 1];
   const doc = get().doc;
+  // Inside `inGroup`, the step stays open: only the deferred labels are placed.
+  const keep = forcedGroup && top?.group === forcedGroup ? top.group : undefined;
   if (pendingLabels.size && top && doc) {
     const countries = relabel(new Set(pendingLabels), doc.regions, {});
     pendingLabels.clear();
     const r = apply({ countries });
-    set({ past: [...past.slice(0, -1), { ...top, group: undefined, fwd: mergeForward(top.fwd, { countries }), inv: mergeInverse(top.inv, r.inv) }] });
+    set({ past: [...past.slice(0, -1), { ...top, group: keep, fwd: mergeForward(top.fwd, { countries }), inv: mergeInverse(top.inv, r.inv) }] });
     emit(r.changes);
     return;
   }
   pendingLabels.clear();
-  if (top?.group) set({ past: [...past.slice(0, -1), { ...top, group: undefined }] });
+  if (top?.group && !keep) set({ past: [...past.slice(0, -1), { ...top, group: undefined }] });
 }
 
 function replay(entry: HistoryEntry, patch: Patch) {
   const geomFirst = patch.geoms ? apply({ geoms: patch.geoms }) : null;
-  const r = apply({ regions: patch.regions, countries: patch.countries, cities: patch.cities, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, cityPlans: patch.cityPlans });
+  const r = apply({ regions: patch.regions, countries: patch.countries, cities: patch.cities, alliances: patch.alliances, marks: patch.marks, timeline: patch.timeline, cityPlans: patch.cityPlans, bible: patch.bible, proposals: patch.proposals });
   const changes = r.changes;
   if (geomFirst) {
     changes.geoms = true;
@@ -684,6 +744,7 @@ function repairWorld(geoms: Record<number, RegionGeom>): { geoms: Record<number,
 }
 
 export function loadWorld(b: WorldBundle) {
+  idFloor = 0;
   for (const url of Object.values(get().flagUrls)) URL.revokeObjectURL(url);
   b = { ...b, doc: migrateDoc(b.doc) };
   const repaired = repairWorld(b.geoms);
@@ -736,6 +797,10 @@ export function loadWorld(b: WorldBundle) {
     seaLevel: 0,
     posterFocus: null,
     namesOpen: false,
+    claudeFor: null,
+    encyclopedia: null,
+    proposalsOpen: null,
+    proposalPreview: null,
   });
   pendingLabels.clear();
   if (repaired.fixed) {
@@ -1046,11 +1111,17 @@ export function updateRegion(id: number, changes: Partial<Region>, label = 'Edit
   commit(label, { regions: { [id]: next } }, { group: `region:${id}:${Object.keys(changes).join(',')}` });
 }
 
+/** Above every region id this session has made, so a freed id is never handed out again. */
+let idFloor = 0;
+
+/** A region id no region has had: ids that proposals remember (named pieces, merged regions) stay retired. */
 export function nextRegionId(): number {
   const doc = get().doc!;
-  let max = -1;
+  let max = idFloor - 1;
   for (const k of Object.keys(doc.regions)) max = Math.max(max, Number(k));
   for (const k of Object.keys(get().geoms)) max = Math.max(max, Number(k));
+  for (const v of Object.values(doc.proposals?.named ?? {})) max = Math.max(max, v);
+  for (const [k, v] of Object.entries(doc.proposals?.merged ?? {})) max = Math.max(max, Number(k), v);
   return max + 1;
 }
 
@@ -1082,7 +1153,7 @@ const COMPASS = ['east', 'north-east', 'north', 'north-west', 'west', 'south-wes
 export function cutRegions(
   ids: number[],
   cut: (g: RegionGeom, r: Region) => RegionGeom[] | null,
-  opts: { label?: string; group?: string; names?: 'compass' | 'number' } = {},
+  opts: { label?: string; group?: string; names?: 'compass' | 'number'; keepFirst?: boolean } = {},
 ): Record<number, number[]> {
   const { doc, geoms } = get();
   const out: Record<number, number[]> = {};
@@ -1096,7 +1167,8 @@ export function cutRegions(
     if (!g || !r || out[id]) continue;
     const pieces = cut(g, r);
     if (!pieces || pieces.length < 2) continue;
-    pieces.sort((a, b) => geomArea(b) - geomArea(a));
+    // The largest piece keeps the id, unless the caller says which one does (the first).
+    if (!opts.keepFirst) pieces.sort((a, b) => geomArea(b) - geomArea(a));
     const areas = pieces.map(geomArea);
     const total = areas.reduce((a, b) => a + b, 0) || 1;
     const share = (k: number) => (r.vals ? Object.fromEntries(Object.entries(r.vals).map(([key, v]) => [key, v * k])) : undefined);
@@ -1141,31 +1213,57 @@ export function cutRegions(
   return out;
 }
 
-export function mergeRegions(ids: number[]): number | null {
+export function mergeRegions(ids: number[], opts: { keep?: number; name?: string; group?: string; quiet?: boolean } = {}): number | null {
+  const kept = mergeMany([{ ids, keep: opts.keep, name: opts.name }], { group: opts.group });
+  const id = kept[0];
+  if (id == null) return null;
+  if (!opts.quiet) select({ cid: get().doc!.regions[id]?.cid || null, regions: [id] });
+  return id;
+}
+
+/**
+ * Merges several groups of regions at once, in one commit (one rebuild of the map's geometry
+ * instead of one per group). Groups must not share regions. In each group the region `keep`
+ * (else the largest) gives its id and, unless `name` is given, its name. Returns the kept ids
+ * (null for a group that could not be merged).
+ */
+export function mergeMany(groups: { ids: number[]; keep?: number; name?: string }[], opts: { group?: string; label?: string } = {}): (number | null)[] {
   const doc = get().doc!;
-  const rs = ids.map((id) => doc.regions[id]).filter(Boolean);
-  if (rs.length < 2) return null;
-  const merged = engine.merge(rs.map((r) => r.id));
-  const keep = rs.reduce((a, b) => (b.area > a.area ? b : a));
-  let geom: RegionGeom | null = merged && (merged.coordinates.length === 1 ? { type: 'Polygon', coordinates: merged.coordinates[0] } : merged);
-  // The arc merge needs borders that match point for point; when it cannot close an outline,
-  // fall back to a true union of the shapes.
-  if (!geom || geomIssues(geom).length) geom = unionGeoms(rs.map((r) => get().geoms[r.id]).filter(Boolean));
-  if (!geom) return null;
-  const vals: Record<string, number> = {};
-  for (const r of rs) for (const [k, v] of Object.entries(r.vals ?? {})) vals[k] = (vals[k] ?? 0) + v;
-  const lp = labelPoint(geom) ?? [keep.cx, keep.cy];
   const patch: Patch = { regions: {}, geoms: {} };
-  for (const r of rs) {
-    if (r.id === keep.id) continue;
-    patch.regions![r.id] = null;
-    patch.geoms![r.id] = null;
+  const out: (number | null)[] = [];
+  let n = 0;
+  for (const g of groups) {
+    const rs = [...new Set(g.ids)].map((id) => doc.regions[id]).filter(Boolean);
+    if (rs.length < 2) {
+      out.push(rs[0]?.id ?? null);
+      continue;
+    }
+    const merged = engine.merge(rs.map((r) => r.id));
+    // The largest region gives its id and name, unless told which to keep.
+    const keep = rs.find((r) => r.id === g.keep) ?? rs.reduce((a, b) => (b.area > a.area ? b : a));
+    let geom: RegionGeom | null = merged && (merged.coordinates.length === 1 ? { type: 'Polygon', coordinates: merged.coordinates[0] } : merged);
+    // The arc merge needs borders that match point for point; when it cannot close an outline,
+    // fall back to a true union of the shapes.
+    if (!geom || geomIssues(geom).length) geom = unionGeoms(rs.map((r) => get().geoms[r.id]).filter(Boolean));
+    if (!geom) {
+      out.push(null);
+      continue;
+    }
+    const vals: Record<string, number> = {};
+    for (const r of rs) for (const [k, v] of Object.entries(r.vals ?? {})) vals[k] = (vals[k] ?? 0) + v;
+    const lp = labelPoint(geom) ?? [keep.cx, keep.cy];
+    for (const r of rs) {
+      if (r.id === keep.id) continue;
+      patch.regions![r.id] = null;
+      patch.geoms![r.id] = null;
+    }
+    patch.geoms![keep.id] = geom;
+    patch.regions![keep.id] = { ...(g.name && g.name !== keep.name ? renamed(keep, g.name) : keep), real: mergeReal(rs), area: rs.reduce((t, r) => t + r.area, 0), cx: lp[0], cy: lp[1], vals: Object.keys(vals).length ? vals : undefined };
+    out.push(keep.id);
+    n += rs.length;
   }
-  patch.geoms![keep.id] = geom;
-  patch.regions![keep.id] = { ...keep, real: mergeReal(rs), area: rs.reduce((t, r) => t + r.area, 0), cx: lp[0], cy: lp[1], vals: Object.keys(vals).length ? vals : undefined };
-  commit(`Merge ${rs.length} regions`, patch);
-  select({ cid: keep.cid || null, regions: [keep.id] });
-  return keep.id;
+  if (n) commit(opts.label ?? `Merge ${n} regions`, patch, { group: opts.group });
+  return out;
 }
 
 /**
@@ -1227,8 +1325,9 @@ export function makeCapital(cityId: number) {
   const doc = get().doc!;
   const city = doc.cities[cityId];
   if (!city) return;
-  const owner = regionAt([city.lng, city.lat]);
-  const c = owner && doc.countries[owner.cid];
+  // A port drawn on the water's edge still belongs to the land next to it.
+  const cid = regionAt([city.lng, city.lat])?.cid ?? cityOwnersOf(doc, get().geoms)[cityId];
+  const c = cid ? doc.countries[cid] : undefined;
   if (!c) {
     toast('This city is not inside a country', 'error');
     return;

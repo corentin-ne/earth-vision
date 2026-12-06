@@ -77,7 +77,10 @@ their code is kept under [`legacy/`](legacy/).
 - **Natural borders** (`N`): the brush stops at rivers (big ones or all) and mountain crests. A region a
   river or crest runs through is cut exactly along it and only your side is taken — France can claim
   Germany up to the Rhine, Spain stop at the Pyrenees. With *Whole country* you take a country up to
-  them in one click; *Cut at rivers & crests* on a region page cuts it without painting.
+  them in one click; *Cut at rivers & crests* on a region page cuts it without painting. *Snap a
+  border to rivers* (a country's page) moves a whole border onto the rivers and crests near it, or the stretch
+  inside a loop you draw; the regions it cuts are put back together afterwards (same names), and a
+  small piece that changes hands joins a region of its new country.
 - **Alliances**: found one, name and colour it, add or remove members (world panel or a country's
   page); the shield button (`U`) colours the map by alliance, outlines each one and greys out the rest.
 - **Country first, then region**: a click on the map selects the country under it; a click inside
@@ -85,7 +88,30 @@ their code is kept under [`legacy/`](legacy/).
   again goes back to the country. Clicking a country's name selects that country.
 - **Lore** on every country, region, city and pin, with `[[links]]`: write `[[France]]` or
   `[[Paris|the capital]]` and it becomes a link to it (suggestions appear as you type); pages list
-  where they are *mentioned*.
+  where they are *mentioned*. `## Title` lines make sections (one tap adds the usual ones: origins,
+  borders, people & language, government, relations, culture).
+- **What the map knows** (a country's Lore tab): where its land lies in the real world (today's
+  countries and divisions under it), the land of its real counterpart that others hold here, and every
+  border with the regions on each side and the real place each one is. A region's page names the real
+  division under it. Works for any world drawn over the real Earth, offline.
+- **Write lore with Claude** (Lore tab, World menu): Earth Vision writes a request with all of that,
+  the world's **premise** (World panel) and the lore already written next door; paste it into Claude,
+  paste the answer back. The answer comes in blocks (`=== COUNTRY FRA | France`, details as
+  `Field: value`, `## Sections`, `=== END`): a preview shows what each country gets, *Keep* adds
+  only what is missing, *Replace* rewrites, and one undo puts it all back. Several countries go in one
+  request, neighbours together, so their stories agree; a long list goes request after request.
+- **Encyclopedia** (`E`): every country as an article — flag, outline, facts, details, lore with its
+  sections, the regions with lore of their own, what mentions it — its links leading from article to
+  article. Full screen, like any window (the ⤢ button) and the details panel.
+- **Proposals** (World menu): a set of proposed changes to review one by one — each with its
+  reasons (a report in markdown, one heading per proposal) and what it does to the map (a plan, one
+  action per line: give regions to a country, merge, cut a region along a drawn outline, rename, new
+  country and capital, population, cities, snap a border onto rivers and crests). *Preview on the
+  map* applies it for you to look at, then *Accept* keeps it or *Go back* puts the map back;
+  *Refuse* and *Later* sort the rest. Decisions are saved in the world, every one goes through undo,
+  an accepted proposal can be *taken back* later (with a warning if those places were edited since),
+  and *Update their lore* asks Claude to rewrite the countries it touched. *Copy my decisions* gives
+  the list back to whoever wrote them. Add proposals from report and plan files.
 - **Draw** (`D`): raise **new land** (click around it over the sea: it fits exactly against the coast
   it touches), draw **roads, railways, trade routes, sea lanes, front lines and claimed borders**,
   place **names** (seas, mountain ranges, regions — size, angle, colour) and **pins** (battles,
@@ -156,13 +182,16 @@ their code is kept under [`legacy/`](legacy/).
 - **Advanced** tools (`A`): recalculate population for the current borders from real-world data (or
   spread each country's total by area), heal map borders (snap borders that almost line up), tidy stray
   pieces and holes, recolour the map so
-  neighbours differ, choose capitals, draw flags for every country, re-centre names, remove empty countries.
+  neighbours differ, choose capitals (a real capital first, on worlds drawn over the real Earth), draw
+  flags for every country, re-centre names, remove empty countries.
 - **Flags**: a gallery of the world's flags (`F`), a full-size view to browse them, upload or roll a random one.
-- Search (`Ctrl+K`), undo/redo (`Ctrl+Z` / `Ctrl+Y`), autosave, a library of worlds, `.map` export
-  (`Ctrl+E`), PNG snapshots (`P`) and GeoJSON export. `?` lists every shortcut.
+- Search (`Ctrl+K`), undo/redo (`Ctrl+Z` / `Ctrl+Y`), autosave, a library of worlds, `.map` download
+  (`Ctrl+E`) or *Share .map…* (where the device can share files), PNG snapshots (`P`) and GeoJSON
+  export. `?` lists every shortcut.
 - On a phone / the **Android app**: tap a `.map` in your file manager to open it in Earth Vision; touch
   buttons for pick-a-colour, whole-country fill and multi-select,
-  the back button steps out of panels, and exports open the share sheet (save to Files, Drive, send…).
+  the back button steps out of panels; downloads go straight to *Documents/Earth Vision* (*Share .map…*
+  opens the share sheet to send it or save it to Drive).
   One bar along the bottom (the tools, the world, *More*: explore, tools, map, save & share) that fits
   even 320 px screens; the map's own buttons (layers, globe) float at the top right; pages slide up from
   the bottom and are dragged up to fill the screen or down to give the map back.
@@ -203,6 +232,10 @@ an APK signed with another key cannot update the installed app (it has to be uni
 npm run android            # build, sync and set up android/ (icon, version)
 cd android && ./gradlew assembleDebug
 ```
+
+To build a world into the app, set `BUNDLE_MAP=path/to/world.map` for the build. On its first start, the
+app adds that world to the home screen, pinned at the top, and leaves the other worlds alone. Keep such
+APKs to yourself: anyone who has the file has the world.
 
 ## How it works
 

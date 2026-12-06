@@ -1,4 +1,4 @@
-import { isNative, saveFileNative } from './native';
+import { isNative, saveFileNative, shareFileNative } from './native';
 
 export const uid = (): string =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -20,9 +20,32 @@ export function fmtCompact(n: number): string {
 
 export const fmtArea = (km2: number): string => `${fmtInt(km2)} km²`;
 
-export async function download(data: Blob | Uint8Array | string, filename: string, type = 'application/octet-stream'): Promise<void> {
-  if (isNative) return saveFileNative(data, filename);
-  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data as BlobPart], { type }));
+/** "save": straight to the downloads (Documents/Earth Vision on Android); "share": the system share sheet. */
+export type SaveHow = 'save' | 'share';
+
+/** The device can hand a file to other apps (Android, or a browser with file sharing). */
+export function canShareFiles(): boolean {
+  if (isNative) return true;
+  try {
+    return typeof navigator !== 'undefined' && !!navigator.canShare?.({ files: [new File(['x'], 'x.map', { type: 'application/octet-stream' })] });
+  } catch {
+    return false;
+  }
+}
+
+export async function download(data: Blob | Uint8Array | string, filename: string, type = 'application/octet-stream', how: SaveHow = 'save'): Promise<void> {
+  if (isNative) return how === 'share' ? shareFileNative(data, filename) : saveFileNative(data, filename);
+  const blob = data instanceof Blob ? data : new Blob([data as BlobPart], { type });
+  if (how === 'share' && canShareFiles()) {
+    try {
+      await navigator.share({ files: [new File([blob], filename, { type: blob.type || type })], title: filename });
+      return;
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') return;
+      // Sharing refused: download instead.
+    }
+  }
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;

@@ -1,10 +1,10 @@
 // Claiming land up to natural borders: regions crossed by an active river or crest are cut
 // along it, and the brush / fill never reaches across one.
-import type { LngLat, RegionGeom } from '../types';
+import type { LngLat, RegionGeom, WorldDoc } from '../types';
 import { Barriers, barriers, loadBarriers, naturalOn, type NaturalOpts } from '../geo/barriers';
 import { bbox, pointInGeom } from '../geo/engine';
 import { cutGeom } from '../geo/split';
-import { useWorld, engine, cutRegions, transferRegions, regionAt, endGroup, toast } from './store';
+import { useWorld, engine, cutRegions, transferRegions, regionAt, endGroup, toast, mergeMany, commit } from './store';
 
 const get = useWorld.getState;
 
@@ -335,8 +335,89 @@ export function snapBorder(a: string, b: string, lasso?: LngLat[]): number {
   const label = `Snap ${name(a)} – ${name(b)} border`;
   if (toA.length) transferRegions(toA, a, { group, label });
   if (toB.length) transferRegions(toB, b, { group, label });
+  glueSnapPieces(cut, doc0, group);
   endGroup();
   return moves.size;
+}
+
+/** Pieces of land that changed hands smaller than this join a region of their new country. */
+const GLUE_KM2 = 2000;
+
+/**
+ * Puts the regions the snap cut back together: what stayed with its country becomes the region
+ * it was (same id, same name), and a small piece that changed hands joins the largest region of its new
+ * country that it touches. A large one stays a region of its own, named after where it lies.
+ */
+function glueSnapPieces(cut: Record<number, number[]>, doc0: WorldDoc, group: string) {
+  const regions = get().doc!.regions;
+  const components = (ids: number[]) => {
+    const left = new Set(ids);
+    const out: number[][] = [];
+    for (const id of ids) {
+      if (!left.has(id)) continue;
+      left.delete(id);
+      const comp = [id];
+      for (let i = 0; i < comp.length; i++)
+        for (const m of engine.neighbors(comp[i]))
+          if (left.has(m)) {
+            left.delete(m);
+            comp.push(m);
+          }
+      out.push(comp);
+    }
+    return out;
+  };
+  // What to merge, worked out first and done in one go: one rebuild of the map, not one per piece.
+  const groups: { ids: number[]; keep?: number; name?: string; home: boolean }[] = [];
+  const names: Record<number, string> = {};
+  for (const [k, pieces] of Object.entries(cut)) {
+    const id = Number(k);
+    const orig = doc0.regions[id];
+    if (!orig || pieces.length < 2) continue;
+    const byOwner = new Map<string, number[]>();
+    for (const p of pieces) if (regions[p]) byOwner.set(regions[p].cid, [...(byOwner.get(regions[p].cid) ?? []), p]);
+    for (const [cid, own] of byOwner)
+      for (const comp of components(own)) {
+        if (cid === orig.cid && comp.includes(id)) {
+          if (comp.length > 1) groups.push({ ids: comp, keep: id, name: orig.name, home: true });
+          else if (regions[id].name !== orig.name) names[id] = orig.name;
+          continue;
+        }
+        // Not the region's own land any more: a small piece joins the largest region of its country it touches.
+        const area = comp.reduce((t, p) => t + (regions[p]?.area ?? 0), 0);
+        const host =
+          area < GLUE_KM2
+            ? [...new Set(comp.flatMap((p) => engine.neighbors(p)))]
+                .map((m) => regions[m])
+                .filter((m) => m && m.cid === cid && !pieces.includes(m.id))
+                .sort((x, y) => y.area - x.area)[0]
+            : undefined;
+        if (host) groups.push({ ids: [...comp, host.id], keep: host.id, name: host.name, home: false });
+        else if (comp.length > 1) groups.push({ ids: comp, home: false });
+      }
+  }
+  // Groups that share a region become one; a region's own land keeps its id and name.
+  const parent = new Map<number, number>();
+  const find = (x: number): number => {
+    while (parent.has(x) && parent.get(x) !== x) x = parent.get(x)!;
+    return x;
+  };
+  for (const g of groups) for (const x of g.ids) {
+    if (!parent.has(x)) parent.set(x, x);
+    const a = find(g.ids[0]);
+    const b = find(x);
+    if (a !== b) parent.set(b, a);
+  }
+  const merged = new Map<number, { ids: Set<number>; keep?: number; name?: string; home: boolean }>();
+  for (const g of groups) {
+    const r = find(g.ids[0]);
+    const m = merged.get(r) ?? { ids: new Set<number>(), home: false };
+    g.ids.forEach((x) => m.ids.add(x));
+    if (g.keep != null && (!m.keep || (g.home && !m.home))) Object.assign(m, { keep: g.keep, name: g.name, home: m.home || g.home });
+    merged.set(r, m);
+  }
+  if (Object.keys(names).length) commit('Snap', { regions: Object.fromEntries(Object.entries(names).map(([k, n]) => [k, { ...regions[+k], name: n }])) }, { group });
+  if (merged.size) mergeMany([...merged.values()].map((m) => ({ ids: [...m.ids], keep: m.keep, name: m.name })), { group, label: 'Snap' });
 }
 
 /** Distance from p to the segment u-v, in degrees. */

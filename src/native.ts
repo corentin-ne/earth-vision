@@ -10,17 +10,41 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
+const bytesOf = async (data: Blob | Uint8Array | string): Promise<Uint8Array> =>
+  typeof data === 'string' ? new TextEncoder().encode(data) : data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
+
+const say = (text: string, kind: 'ok' | 'error' = 'ok') => import('./world/store').then((m) => m.toast(text, kind));
+
+/** The folder downloads go to, inside the phone's public Documents. */
+export const SAVE_FOLDER = 'Earth Vision';
+
 /**
- * WebView downloads go nowhere on Android: write the file to the app cache and open the
- * system share sheet instead, from where it can be saved to Files / Drive or sent.
+ * WebView downloads go nowhere on Android: write the file to Documents/Earth Vision, where file
+ * managers and other apps find it. If the system refuses, fall back to the share sheet.
  */
 export async function saveFileNative(data: Blob | Uint8Array | string, filename: string): Promise<void> {
-  const [{ Filesystem, Directory }, { Share }] = await Promise.all([import('@capacitor/filesystem'), import('@capacitor/share')]);
-  const bytes =
-    typeof data === 'string' ? new TextEncoder().encode(data) : data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
-  const { uri } = await Filesystem.writeFile({ path: filename, data: toBase64(bytes), directory: Directory.Cache });
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  const bytes = await bytesOf(data);
   try {
-    await Share.share({ title: filename, files: [uri], dialogTitle: `Save or send ${filename}` });
+    // Android 10 and older need the storage permission for public folders; 11+ grants it for files the app makes.
+    const perm = await Filesystem.checkPermissions().catch(() => null);
+    if (perm && perm.publicStorage !== 'granted') {
+      const asked = await Filesystem.requestPermissions().catch(() => null);
+      if (asked?.publicStorage !== 'granted') throw new Error('no permission');
+    }
+    await Filesystem.writeFile({ path: `${SAVE_FOLDER}/${filename}`, data: toBase64(bytes), directory: Directory.Documents, recursive: true });
+    void say(`Saved to Documents/${SAVE_FOLDER}/${filename}`);
+  } catch {
+    await shareFileNative(bytes, filename);
+  }
+}
+
+/** Opens the system share sheet with the file: send it, or save it to Drive or elsewhere. */
+export async function shareFileNative(data: Blob | Uint8Array | string, filename: string): Promise<void> {
+  const [{ Filesystem, Directory }, { Share }] = await Promise.all([import('@capacitor/filesystem'), import('@capacitor/share')]);
+  const { uri } = await Filesystem.writeFile({ path: filename, data: toBase64(await bytesOf(data)), directory: Directory.Cache });
+  try {
+    await Share.share({ title: filename, files: [uri], dialogTitle: `Send or save ${filename}` });
   } catch (e) {
     // Closing the share sheet rejects; that's not an error for the user.
     if (!/cancel/i.test(String((e as Error)?.message ?? e))) throw e;

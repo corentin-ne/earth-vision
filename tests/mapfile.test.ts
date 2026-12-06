@@ -39,6 +39,19 @@ function grid(n = 6): WorldBundle {
 }
 
 describe('.map export', () => {
+  it('keeps where regions came from and the world premise', async () => {
+    const b = grid();
+    // A region renamed after it was cut from a real place, and one made of two.
+    b.doc.regions[0] = { ...b.doc.regions[0], name: 'Rhin ouest', real: ['Palatinate (west)'] };
+    b.doc.regions[7] = { ...b.doc.regions[7], name: 'Alsace', real: ['Haut-Rhin', 'Bas-Rhin'] };
+    b.doc.bible = 'France reaches the Rhine; French is spoken on both banks.';
+    const again = importAmap(await exportAmap(b), 'grid.map');
+    expect(again.doc.regions[0].real).toEqual(['Palatinate (west)']);
+    expect(again.doc.regions[7].real).toEqual(['Haut-Rhin', 'Bas-Rhin']);
+    expect(again.doc.regions[1].real).toBeUndefined();
+    expect(again.doc.bible).toBe(b.doc.bible);
+  });
+
   it('is an A+ file that keeps notes, per-region populations and city sizes', async () => {
     const b = grid();
     b.doc.countries.AAA.capital = 0;

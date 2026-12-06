@@ -7,6 +7,7 @@ import { fmtArea, fmtCompact, fmtInt } from '../util';
 import { countryName } from '../world/names';
 import { AllianceSection } from './AlliancePanel';
 import { flyToPlan } from '../world/planActions';
+import { PremiseSection } from './LoreTools';
 
 type SortKey = 'area' | 'pop' | 'name' | 'regions';
 
@@ -166,6 +167,7 @@ export function WorldPanel() {
       </div>
 
       <AllianceSection />
+      <PremiseSection />
     </div>
   );
 }

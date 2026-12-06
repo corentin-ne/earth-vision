@@ -28,7 +28,8 @@ import type { LngLat } from '../types';
 import { Icon, type IconName } from './icons';
 import { downloadMap, fileBase } from '../io/files';
 import { flushAutosave, onSaveState } from '../world/persist';
-import { download, fmtCompact } from '../util';
+import { canShareFiles, download, fmtCompact } from '../util';
+import { isNative } from '../native';
 import { AllianceLegend, viewAlliance } from './AlliancePanel';
 import { SnapCard } from './SnapCard';
 import { naturalOn, type RiverLevel } from '../geo/barriers';
@@ -45,6 +46,9 @@ import { Compass, SpaceBackdrop } from './Sky';
 import { BootGlobe, HANDOFF_MS } from './BootGlobe';
 import { AtmosphereHalo, ClimateLegend, PaperOverlay, SeaLevelControl } from './MapExtras';
 import { NameGeneratorWindow } from './NameGenerator';
+import { ClaudeWindow, openClaude } from './LoreTools';
+import { EncyclopediaWindow } from './Encyclopedia';
+import { ProposalsWindow, ProposalPreviewBar, openProposals } from './Proposals';
 import { guessCulture } from '../world/cultures';
 
 export function Editor({ onHome }: { onHome: () => void }) {
@@ -93,6 +97,10 @@ export function Editor({ onHome }: { onHome: () => void }) {
       <FindReplaceWindow />
       <PosterDialog />
       <NamesWindow />
+      <EncyclopediaWindow />
+      <ProposalsWindow />
+      <ProposalPreviewBar />
+      <ClaudeWindow />
       <FlagGallery />
       <FlagLightbox />
       <FlagMaker />
@@ -432,6 +440,17 @@ function TopBar({ onHome }: { onHome: () => void }) {
               <Icon name="flag" size={15} /> <span className="grow">Flags of the world</span>
               <kbd>F</kbd>
             </button>
+            <button onClick={tool(() => useWorld.setState({ encyclopedia: useWorld.getState().selection.cid ?? '' }))}>
+              <Icon name="book" size={15} /> <span className="grow">Encyclopedia</span>
+              <kbd>E</kbd>
+            </button>
+            <button onClick={tool(() => openClaude(useWorld.getState().selection.cid ?? undefined))}>
+              <Icon name="sparkle" size={15} /> <span className="grow">Write lore with Claude</span>
+            </button>
+            <button onClick={tool(() => openProposals())}>
+              <Icon name="list" size={15} /> <span className="grow">Proposals</span>
+              <ProposalCount />
+            </button>
             <button onClick={tool(() => useWorld.setState({ namesOpen: true }))}>
               <Icon name="quill" size={15} /> <span className="grow">Name generator: names by culture</span>
             </button>
@@ -464,9 +483,14 @@ function TopBar({ onHome }: { onHome: () => void }) {
           <div className="menu glass">
             <div className="menu-label">Save & share</div>
             <button onClick={() => exportAs('map')}>
-              <Icon name="file" size={15} /> <span className="grow">World map (.map)</span>
+              <Icon name="file" size={15} /> <span className="grow">Download the world (.map)</span>
               <kbd>Ctrl E</kbd>
             </button>
+            {canShareFiles() && (
+              <button onClick={() => exportAs('map-share')}>
+                <Icon name="share" size={15} /> <span className="grow">Share the world (.map)…</span>
+              </button>
+            )}
             <button onClick={() => exportAs('png')}>
               <Icon name="camera" size={15} /> <span className="grow">Picture of this view (.png)</span>
               <kbd>P</kbd>
@@ -489,13 +513,13 @@ function TopBar({ onHome }: { onHome: () => void }) {
   );
 }
 
-type ExportKind = 'map' | 'png' | 'geojson';
+type ExportKind = 'map' | 'map-share' | 'png' | 'geojson';
 
 async function exportWorld(kind: ExportKind) {
   const b = currentBundle();
   const base = fileBase(b.doc.meta.title);
   try {
-    if (kind === 'map') await downloadMap(b);
+    if (kind === 'map' || kind === 'map-share') await downloadMap(b, kind === 'map' ? 'save' : 'share');
     if (kind === 'png') {
       const blob = await mapCtl?.snapshot();
       if (blob) await download(blob, `${base}.png`, 'image/png');
@@ -511,7 +535,8 @@ async function exportWorld(kind: ExportKind) {
         }));
       await download(JSON.stringify({ type: 'FeatureCollection', features }), `${base}-regions.geojson`, 'application/geo+json');
     }
-    toast(kind === 'png' ? 'Snapshot saved' : 'Exported', 'ok');
+    // On Android the file's place is told when it is written; a share needs no word.
+    if (!isNative && kind !== 'map-share') toast(kind === 'png' ? 'Snapshot saved' : 'Exported', 'ok');
   } catch (e) {
     console.error(e);
     toast('Export failed: ' + (e as Error).message, 'error');
@@ -602,6 +627,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
     [
       ['S', 'Statistics'],
       ['F', 'Flags of the world'],
+      ['E', 'Encyclopedia'],
       ['R', 'Visit a random country'],
       ['Ctrl + H', 'Find & replace'],
       ['A', 'Repair & automate'],
@@ -1040,6 +1066,12 @@ function DesktopToolDock() {
   );
 }
 
+/** How many proposals wait for a decision. */
+function ProposalCount() {
+  const n = useWorld((s) => s.doc?.proposals?.items.filter((p) => !p.status).length ?? 0);
+  return n ? <small className="menu-count">{n}</small> : null;
+}
+
 /** Phones: everything not in the bottom bar, in one sheet of big tiles, grouped like the desktop menus. */
 const PHONE_MORE: [string, { id: string; label: string; icon: IconName; run: () => void }[]][] = [
   [
@@ -1048,6 +1080,9 @@ const PHONE_MORE: [string, { id: string; label: string; icon: IconName; run: () 
       { id: 'stats', label: 'Statistics', icon: 'chart', run: () => useWorld.setState({ statsOpen: true }) },
       { id: 'flags', label: 'Flags', icon: 'flag', run: () => useWorld.setState({ galleryOpen: true }) },
       { id: 'names', label: 'Names', icon: 'quill', run: () => useWorld.setState({ namesOpen: true }) },
+      { id: 'encyclopedia', label: 'Encyclopedia', icon: 'book', run: () => useWorld.setState({ encyclopedia: useWorld.getState().selection.cid ?? '' }) },
+      { id: 'claude', label: 'Lore with Claude', icon: 'sparkle', run: () => openClaude(useWorld.getState().selection.cid ?? undefined) },
+      { id: 'proposals', label: 'Proposals', icon: 'list', run: () => openProposals() },
       { id: 'random', label: 'Random country', icon: 'dice', run: () => surprise() },
     ],
   ],
@@ -1071,7 +1106,8 @@ const PHONE_MORE: [string, { id: string; label: string; icon: IconName; run: () 
   [
     'Save & share',
     [
-      { id: 'map', label: 'World file (.map)', icon: 'file', run: () => void exportWorld('map') },
+      { id: 'map', label: 'Download .map', icon: 'file', run: () => void exportWorld('map') },
+      ...(canShareFiles() ? [{ id: 'share', label: 'Share .map…', icon: 'share' as IconName, run: () => void exportWorld('map-share') }] : []),
       { id: 'png', label: 'Picture', icon: 'camera', run: () => void exportWorld('png') },
       { id: 'poster', label: 'Poster', icon: 'frame', run: () => useWorld.setState({ posterOpen: true }) },
       { id: 'geojson', label: 'Regions (.geojson)', icon: 'globe', run: () => void exportWorld('geojson') },
@@ -1533,8 +1569,11 @@ function DetailsDock() {
   const mobile = useMobile();
   const ref = useRef<HTMLElement>(null);
   const shown = open && !!view;
-  const { size, head } = useSheet(shown, mobile);
+  const { size, head, setSize } = useSheet(shown, mobile);
   const peek = size === 'peek';
+  // Desktop: the dock can take the whole screen, to read a long article.
+  const [full, setFull] = useState(false);
+  const isFull = mobile ? size === 'full' : full;
   useDockInset('details', ref, shown, mobile);
   const key = view?.key;
   useEffect(() => {
@@ -1545,11 +1584,18 @@ function DetailsDock() {
   }, [shown, key]);
   if (!shown || !view) return null;
   return (
-    <aside ref={ref} className={'dock details-dock glass' + (mobile ? ' dock-bottom' : '') + (mobile && size !== 'half' ? ' ' + size : '')}>
+    <aside ref={ref} className={'dock details-dock glass' + (mobile ? ' dock-bottom' : '') + (mobile && size !== 'half' ? ' ' + size : '') + (!mobile && full ? ' full' : '')}>
       <div className="dock-head" {...head}>
         {mobile && <span className="sheet-handle" aria-hidden />}
         <span className="details-kind">{mobile && peek ? `${view.kind} · ${view.title}` : view.kind}</span>
         <div className="grow" />
+        <button
+          className="icon-btn"
+          onClick={() => (mobile ? setSize(isFull ? 'half' : 'full') : setFull(!full))}
+          title={isFull ? 'Back beside the map' : 'Full screen'}
+        >
+          <Icon name={isFull ? 'shrink' : 'expand'} />
+        </button>
         <button className="icon-btn" onClick={() => useWorld.setState({ detailsOpen: false })} title="Close (Esc)">
           <Icon name="x" />
         </button>
@@ -1569,13 +1615,13 @@ const SHEET_SIZES: SheetSize[] = ['peek', 'half', 'full'];
  * down it folds to just that header (the map gets the screen back); a tap folds or unfolds it.
  * The header's own buttons are left alone.
  */
-function useSheet(shown: boolean, mobile: boolean): { size: SheetSize; head: HTMLAttributes<HTMLDivElement> } {
+function useSheet(shown: boolean, mobile: boolean): { size: SheetSize; head: HTMLAttributes<HTMLDivElement>; setSize: (s: SheetSize) => void } {
   const [size, setSize] = useState<SheetSize>('half');
   const drag = useRef<{ y: number; dy: number; el: HTMLElement } | null>(null);
   useEffect(() => {
     if (!shown) setSize('half');
   }, [shown]);
-  if (!mobile) return { size: 'half', head: {} };
+  if (!mobile) return { size: 'half', head: {}, setSize };
   const end = () => {
     const d = drag.current;
     if (!d) return;
@@ -1589,6 +1635,7 @@ function useSheet(shown: boolean, mobile: boolean): { size: SheetSize; head: HTM
   };
   return {
     size,
+    setSize,
     head: {
       onPointerDown: (e) => {
         if ((e.target as Element).closest('button, input, a, textarea, select')) return;
@@ -1904,6 +1951,7 @@ export function useShortcuts() {
         else if (k === 'r' && useWorld.getState().doc) surprise();
         else if (k === 'a' && useWorld.getState().doc) useWorld.setState((s) => ({ advancedOpen: !s.advancedOpen }));
         else if (k === 'f' && useWorld.getState().doc) useWorld.setState((s) => ({ galleryOpen: !s.galleryOpen }));
+        else if (k === 'e' && useWorld.getState().doc) useWorld.setState((s) => ({ encyclopedia: s.encyclopedia === null ? s.selection.cid ?? '' : null }));
         else if (k === 'p' && useWorld.getState().doc) exportWorld('png');
         else if (k === 'h' && useWorld.getState().doc) (useWorld.getState().zen ? useWorld.setState({ zen: false }) : enterZen());
         else if (k === 'u' && useWorld.getState().doc) (useWorld.getState().allianceView ? useWorld.setState({ allianceView: null }) : viewAlliance('all'));
@@ -1925,6 +1973,9 @@ export function useShortcuts() {
         else if (k === 'escape' && useWorld.getState().help) useWorld.setState({ help: false });
         else if (k === 'escape' && useWorld.getState().advancedOpen) useWorld.setState({ advancedOpen: false });
         else if (k === 'escape' && useWorld.getState().galleryOpen) useWorld.setState({ galleryOpen: false });
+        else if (k === 'escape' && useWorld.getState().encyclopedia !== null) useWorld.setState({ encyclopedia: null });
+        else if (k === 'escape' && useWorld.getState().claudeFor) useWorld.setState({ claudeFor: null });
+        else if (k === 'escape' && useWorld.getState().proposalsOpen !== null && !useWorld.getState().proposalPreview) useWorld.setState({ proposalsOpen: null });
         else if (k === 'escape' && useWorld.getState().markSel) useWorld.setState({ markSel: null });
         else if (k === 'escape' && useWorld.getState().planSel) useWorld.setState({ planSel: null });
         else if (k === 'escape' && useWorld.getState().tool !== 'split' && useWorld.getState().tool !== 'draw') {

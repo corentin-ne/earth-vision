@@ -1,18 +1,31 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { basename } from 'node:path';
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+
+// BUNDLE_MAP=path/to/world.map builds that world into the app (see io/bundled.ts). Never set on the
+// public builds: the file ships inside the app for anyone who has it.
+const bundle = process.env.BUNDLE_MAP;
+const bundleKey = bundle ? `${basename(bundle)}:${statSync(bundle).size}:${Math.round(statSync(bundle).mtimeMs)}` : '';
 
 // `base: './'` keeps every asset URL relative, so the same build works at a
 // domain root, in a sub-folder (e.g. GitHub Pages) or wrapped in a desktop shell.
 export default defineConfig({
   base: './',
   // The app's own version, to compare with the latest release on GitHub (see io/updates.ts).
-  define: { __APP_VERSION__: JSON.stringify(version) },
+  define: { __APP_VERSION__: JSON.stringify(version), __BUNDLED_WORLD__: JSON.stringify(bundleKey) },
   plugins: [
     react(),
+    {
+      name: 'bundled-world',
+      apply: 'build',
+      generateBundle() {
+        if (bundle) this.emitFile({ type: 'asset', fileName: 'bundled.map', source: readFileSync(bundle) });
+      },
+    },
     VitePWA({
       registerType: 'autoUpdate',
       // Registered from main.tsx, and only on the web: the Android app ships its files already.

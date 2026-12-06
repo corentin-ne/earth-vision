@@ -24,6 +24,7 @@ import { loadBarriers, naturalOn } from '../geo/barriers';
 import { cutAlongNature } from '../world/natural';
 import { MultiExtras } from './WorldbuildPanels';
 import { LoreField, Backlinks } from './Lore';
+import { RegionOrigin } from './LoreTools';
 import { CityPlanSection } from './CityPlan';
 
 /** Cuts regions along the rivers and crests that cross them (the brush's setting, or big rivers + crests). */
@@ -107,10 +108,12 @@ export function RegionCard({ region: r }: { region: Region }) {
           </Stat>
         ))}
       </div>
-      {earth && realLine(r) !== r.name && (
+      {earth && realLine(r) !== r.name ? (
         <div className="hint" title="The real-world areas this region was made from">
           <Icon name="globe" size={12} /> Real world: {realLine(r)}
         </div>
+      ) : (
+        !earth && <RegionOrigin region={r} />
       )}
       <label className="field-row">
         <span>Belongs to</span>

@@ -17,7 +17,7 @@
 import { unzipSync, zipSync, strFromU8, strToU8, type Zippable } from 'fflate';
 import { normalizeArms } from '../world/arms';
 import type { Feature, FeatureCollection, Point } from 'geojson';
-import type { City, CityPlan, Country, CountryState, Era, LngLat, Mark, Region, RegionGeom, WaterLabel, WorldBundle, WorldDoc, StatDef, Alliance } from '../types';
+import type { City, CityPlan, Country, CountryState, Era, LngLat, Mark, Region, RegionGeom, WaterLabel, WorldBundle, WorldDoc, StatDef, Alliance, ProposalBook } from '../types';
 import { geomArea, labelPoint, GeoEngine } from '../geo/engine';
 import { distributeByArea } from '../world/stats';
 import { uid } from '../util';
@@ -96,13 +96,17 @@ interface Sidecar {
   /** Region id → [owner, scaling values]; the owner tells whether A+ moved the region since. */
   regions?: Record<number, [string, Record<string, number>]>;
   /** Region id → lore, occupier and state, with the owner they were saved for. */
-  regionInfo?: Record<number, { cid: string; notes?: string; occ?: string; state?: string }>;
+  regionInfo?: Record<number, { cid: string; notes?: string; occ?: string; state?: string; real?: string[] }>;
   cities?: Record<number, { pop?: number; notes?: string }>;
   marks?: Record<string, Mark>;
   overlays?: string[];
   timeline?: Era[];
   /** City plans (2.33 on). Files from older versions may still hold `plans`: those are not read. */
   cityPlans?: Record<number, CityPlan>;
+  /** The world's premise (2.34 on). */
+  bible?: string;
+  /** Proposed changes and where each stands (2.34 on). */
+  proposals?: ProposalBook;
 }
 
 const OWNED = new Set([SIDECAR, 'country_simple.json', 'region_simple.json', 'city.json', 'water.json', 'map_info.json', 'alliance/alliances.json']);
@@ -257,6 +261,8 @@ export function importAmap(bytes: Uint8Array, fileName = 'World'): WorldBundle {
     overlays: side?.overlays,
     timeline: side?.timeline?.length ? side.timeline : undefined,
     cityPlans: cityPlans(side?.cityPlans, cities),
+    bible: typeof side?.bible === 'string' && side.bible.trim() ? side.bible : undefined,
+    proposals: side?.proposals && Array.isArray(side.proposals.items) ? side.proposals : undefined,
     view: side?.view ?? (Number.isFinite(lastX) && Number.isFinite(lastY) ? { center: [lastX, lastY], zoom: Math.max(1.5, Number(settingsFile.last_zoom) || 2) } : undefined),
   };
   return { doc, geoms, flags, passthrough };
@@ -415,7 +421,7 @@ function buildSidecar(doc: WorldDoc): Sidecar {
   const regionInfo: NonNullable<Sidecar['regionInfo']> = {};
   for (const r of Object.values(doc.regions)) {
     if (r.vals && Object.keys(r.vals).length) regions[r.id] = [r.cid, r.vals];
-    if (r.notes || r.occ || r.state) regionInfo[r.id] = { cid: r.cid, notes: r.notes, occ: r.occ, state: r.state };
+    if (r.notes || r.occ || r.state || r.real) regionInfo[r.id] = { cid: r.cid, notes: r.notes, occ: r.occ, state: r.state, real: r.real };
   }
   const cities: NonNullable<Sidecar['cities']> = {};
   for (const c of Object.values(doc.cities)) if (c.pop || c.notes) cities[c.id] = { pop: c.pop, notes: c.notes };
@@ -435,6 +441,8 @@ function buildSidecar(doc: WorldDoc): Sidecar {
     overlays: doc.overlays?.length ? doc.overlays : undefined,
     timeline: doc.timeline?.length ? doc.timeline : undefined,
     cityPlans: cityPlans(doc.cityPlans, doc.cities),
+    bible: doc.bible || undefined,
+    proposals: doc.proposals?.items.length ? doc.proposals : undefined,
   };
 }
 
@@ -470,6 +478,8 @@ function applySidecar(
     const r = regions[Number(k)];
     if (!r) continue;
     if (info.notes) r.notes = info.notes;
+    // Where the land came from does not depend on who owns it now.
+    if (Array.isArray(info.real) && info.real.every((n) => typeof n === 'string')) r.real = info.real;
     // Occupation and state only hold while the region has the owner they were saved with.
     if (info.cid !== r.cid) continue;
     if (info.occ && countries[info.occ] && info.occ !== r.cid) r.occ = info.occ;

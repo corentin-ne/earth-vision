@@ -172,7 +172,7 @@ export function AdvancedPanel() {
 
         <div className="tool-grid">
           <QuickTool icon="palette" title="Recolour map" desc="Palette colours, never the same as a neighbour" busy={busy === 'color'} disabled={!!busy} onClick={() => go('color', autoColor, () => 'Map recoloured')} />
-          <QuickTool icon="crown" title="Choose capitals" desc="Biggest city of each country without one" busy={busy === 'cap'} disabled={!!busy} onClick={() => go('cap', assignCapitals, (r) => (n(r) ? `${n(r)} new capital${n(r) > 1 ? 's' : ''}` : 'Every country with a city has a capital'))} />
+          <QuickTool icon="crown" title="Choose capitals" desc="For each country without one: a real capital, else its biggest city" busy={busy === 'cap'} disabled={!!busy} onClick={() => go('cap', assignCapitals, (r) => (n(r) ? `${n(r)} new capital${n(r) > 1 ? 's' : ''}` : 'Every country with a city has a capital'))} />
           <QuickTool icon="flag" title="Flags for all" desc="Draws a flag for each country without one" busy={busy === 'flags'} disabled={!!busy} onClick={() => go('flags', flagsForAll, (r) => (n(r) ? `${n(r)} flag${n(r) > 1 ? 's' : ''} drawn` : 'Every country already has a flag'))} />
           <QuickTool icon="target" title="Re-centre names" desc="Country names back to the middle of their land" busy={busy === 'labels'} disabled={!!busy} onClick={() => go('labels', recenterLabels, () => 'Names re-centred')} />
           <QuickTool icon="trash" title="Remove empty countries" desc="Countries that own no land any more" busy={busy === 'empty'} disabled={!!busy} onClick={() => go('empty', removeEmptyCountries, (r) => (n(r) ? `Removed ${n(r)} countr${n(r) > 1 ? 'ies' : 'y'}` : 'No empty country'))} />

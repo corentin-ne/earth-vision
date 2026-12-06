@@ -19,6 +19,8 @@ import { CountryPicker, Flag, NumberField, Section, Stat, TextField } from './co
 import { CountryAlliances } from './AlliancePanel';
 import { startSnap } from './SnapCard';
 import { LoreField, Backlinks } from './Lore';
+import { CountryFactsCard, loreLang, openClaude } from './LoreTools';
+import { sectionNames } from '../world/claudeLore';
 import { CountryColour } from './CountryColour';
 import { CountryOccupations, CountryRealm, CountryStates, LabelControl } from './WorldbuildPanels';
 import { Icon, type IconName } from './icons';
@@ -37,6 +39,14 @@ const TABS: [Tab, IconName, string][] = [
 ];
 /** The tab stays the same from one country to the next. */
 let lastTab: Tab = 'overview';
+
+/** Opens a country's page on its Lore tab. */
+export function openLoreTab(cid: string) {
+  lastTab = 'lore';
+  select({ cid });
+  useWorld.setState({ detailsOpen: true });
+  mapCtl?.fitBounds(countryBounds(cid), 6, { keepDetails: true });
+}
 
 /** A country's page, in four tabs: figures and regions, how it looks, its ties to others, its story. */
 export function CountryPanel({ cid }: { cid: string }) {
@@ -258,8 +268,17 @@ export function CountryPanel({ cid }: { cid: string }) {
 
       {tab === 'lore' && (
         <Section title="Lore">
-          <LoreField value={c.notes ?? ''} onCommit={(notes) => updateCountry(cid, { notes }, 'Edit lore')} />
+          <LoreField value={c.notes ?? ''} sections={sectionNames(loreLang())} onCommit={(notes) => updateCountry(cid, { notes }, 'Edit lore')} />
+          <div className="actions">
+            <button className="btn" onClick={() => openClaude(cid)} title="Copy a request with everything the map knows, paste Claude's answer back">
+              <Icon name="sparkle" size={15} /> Write with Claude
+            </button>
+            <button className="btn ghost" onClick={() => useWorld.setState({ encyclopedia: cid })} title="Read it as an encyclopedia article (E)">
+              <Icon name="book" size={15} /> Encyclopedia
+            </button>
+          </div>
           <Backlinks name={c.name} />
+          <CountryFactsCard cid={cid} />
         </Section>
       )}
     </div>

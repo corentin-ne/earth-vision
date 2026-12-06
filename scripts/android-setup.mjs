@@ -73,6 +73,20 @@ if (!manifest.includes('ev-open-map')) {
   fs.writeFileSync(manifestPath, manifest);
 }
 
+// ── "Download .map" writes to Documents/Earth Vision. Android 10 needs legacy storage for that, and
+// Android 9 and older the storage permission (Android 11+ lets an app write its own files there).
+if (!manifest.includes('requestLegacyExternalStorage')) {
+  manifest = manifest.replace('<application', '<application\n        android:requestLegacyExternalStorage="true"');
+  fs.writeFileSync(manifestPath, manifest);
+}
+if (!manifest.includes('android.permission.WRITE_EXTERNAL_STORAGE')) {
+  manifest = manifest.replace(
+    '</manifest>',
+    '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n</manifest>',
+  );
+  fs.writeFileSync(manifestPath, manifest);
+}
+
 // ── Version shown in Android settings, from package.json ("2.1.0" → name 2.1.0, code 20100).
 const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const [maj, min, pat] = version.split(/[.-]/).map((n) => parseInt(n, 10) || 0);

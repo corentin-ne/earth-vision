@@ -3,8 +3,9 @@ import type { WorldDoc } from '../types';
 import { useWorld, select, countryBounds } from '../world/store';
 import { mapCtl } from '../map/controller';
 import { Icon } from './icons';
+import { splitSections } from '../world/claudeLore';
 
-type Target = { kind: 'country'; cid: string } | { kind: 'region'; id: number } | { kind: 'city'; id: number } | { kind: 'mark'; id: string };
+export type Target = { kind: 'country'; cid: string } | { kind: 'region'; id: number } | { kind: 'city'; id: number } | { kind: 'mark'; id: string };
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 
@@ -44,35 +45,60 @@ export function followLink(t: Target) {
   }
 }
 
-/** Text with its `[[links]]` made clickable; links to nothing show as plain names. */
-function LoreText({ text }: { text: string }) {
+/** A text's `[[links]]` as buttons; links to nothing show as plain names. */
+function linkify(text: string, doc: WorldDoc, go: (t: Target) => void, key: number): ReactNode[] {
+  const out: ReactNode[] = [];
+  const re = /\[\[([^\]]+)\]\]/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let k = key;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(<Fragment key={k++}>{text.slice(last, m.index)}</Fragment>);
+    const [label, alias] = m[1].split('|');
+    const t = resolveLink(doc, label);
+    out.push(
+      t ? (
+        <button key={k++} className="lore-link" onClick={() => go(t)} title={`Go to ${label}`}>
+          {alias ?? label}
+        </button>
+      ) : (
+        <span key={k++} className="lore-missing" title="Nothing has this name yet">
+          {alias ?? label}
+        </span>
+      ),
+    );
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(<Fragment key={k++}>{text.slice(last)}</Fragment>);
+  return out;
+}
+
+/**
+ * Lore as it reads: "## Title" lines become section headings, `[[links]]` become clickable
+ * (on the map by default; `onLink` sends them elsewhere, e.g. inside the encyclopedia).
+ */
+export function LoreText({ text, onLink }: { text: string; onLink?: (t: Target) => void }) {
   const doc = useWorld((s) => s.doc)!;
   const parts = useMemo(() => {
+    const go = onLink ?? followLink;
     const out: ReactNode[] = [];
-    const re = /\[\[([^\]]+)\]\]/g;
-    let last = 0;
-    let m: RegExpExecArray | null;
     let k = 0;
-    while ((m = re.exec(text))) {
-      if (m.index > last) out.push(<Fragment key={k++}>{text.slice(last, m.index)}</Fragment>);
-      const [label, alias] = m[1].split('|');
-      const t = resolveLink(doc, label);
-      out.push(
-        t ? (
-          <button key={k++} className="lore-link" onClick={() => followLink(t)} title={`Go to ${label}`}>
-            {alias ?? label}
-          </button>
-        ) : (
-          <span key={k++} className="lore-missing" title="Nothing has this name yet">
-            {alias ?? label}
-          </span>
-        ),
-      );
-      last = m.index + m[0].length;
+    for (const sec of splitSections(text)) {
+      if (sec.head !== null)
+        out.push(
+          <h4 key={k++} className="lore-h">
+            {sec.head}
+          </h4>,
+        );
+      if (sec.body)
+        out.push(
+          <div key={k++} className="lore-p">
+            {linkify(sec.body, doc, go, k * 1000)}
+          </div>,
+        );
     }
-    if (last < text.length) out.push(<Fragment key={k++}>{text.slice(last)}</Fragment>);
     return out;
-  }, [text, doc]);
+  }, [text, doc, onLink]);
   return <div className="lore-text">{parts}</div>;
 }
 
@@ -80,7 +106,18 @@ function LoreText({ text }: { text: string }) {
  * Lore of a country, region, city or place: reads as text with links, edits as plain text.
  * `[[Name]]` links to anything with that name; `[[Name|shown text]]` shows other words.
  */
-export function LoreField({ value, onCommit, placeholder = 'History, culture, lore…' }: { value: string; onCommit: (v: string) => void; placeholder?: string }) {
+export function LoreField({
+  value,
+  onCommit,
+  placeholder = 'History, culture, lore…',
+  sections,
+}: {
+  value: string;
+  onCommit: (v: string) => void;
+  placeholder?: string;
+  /** Usual section names, offered as one-tap headings while editing ("## Origins"). */
+  sections?: string[];
+}) {
   const [editing, setEditing] = useState(false);
   const [v, setV] = useState(value);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -143,12 +180,34 @@ export function LoreField({ value, onCommit, placeholder = 'History, culture, lo
         )}
       </div>
     );
+  const have = new Set(splitSections(v).map((x) => x.head && norm(x.head)));
+  const missing = (sections ?? []).filter((n) => !have.has(norm(n)));
+  const addSection = (name: string) => {
+    const next = `${v.trimEnd()}${v.trim() ? '\n\n' : ''}## ${name}\n`;
+    setV(next);
+    requestAnimationFrame(() => {
+      const el = ref.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.length, next.length);
+      el.scrollTop = el.scrollHeight;
+    });
+  };
   return (
     <div className="lore editing">
+      {missing.length > 0 && (
+        <div className="lore-sections" title="Add a section heading">
+          {missing.map((n) => (
+            <button key={n} onMouseDown={(e) => e.preventDefault()} onClick={() => addSection(n)}>
+              <Icon name="plus" size={11} /> {n}
+            </button>
+          ))}
+        </div>
+      )}
       <textarea
         ref={ref}
         value={v}
-        rows={5}
+        rows={sections ? 12 : 5}
         placeholder={placeholder}
         onChange={(e) => onType(e.target.value, e.target.selectionStart)}
         onBlur={() => setTimeout(() => !document.activeElement?.closest('.lore-suggest') && commit(), 120)}
@@ -175,7 +234,7 @@ export function LoreField({ value, onCommit, placeholder = 'History, culture, lo
         </div>
       )}
       <p className="hint">
-        <kbd>[[</kbd>Name<kbd>]]</kbd> links to a country, city, region or place · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to save
+        <kbd>[[</kbd>Name<kbd>]]</kbd> links to a country, city, region or place · <kbd>##</kbd> Title starts a section · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to save
       </p>
     </div>
   );
