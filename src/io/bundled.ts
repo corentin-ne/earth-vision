@@ -4,6 +4,15 @@ import { saveBundle, mainWorld } from './db';
 /** Which built-in world was already added, so it is added once per build of the app, not at every start. */
 const SEEN = 'cmaps:bundled-world';
 
+/** A built-in world is waiting to be added: the app then starts on the home screen, which adds it, not in the last world. */
+export function bundledPending(): boolean {
+  try {
+    return !!__BUNDLED_WORLD__ && localStorage.getItem(SEEN) !== __BUNDLED_WORLD__;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * A world built into this copy of the app (`BUNDLE_MAP=path/to/world.map npm run build`): added to the
  * worlds on the first start, as a new world pinned at the top of the home screen. The worlds already

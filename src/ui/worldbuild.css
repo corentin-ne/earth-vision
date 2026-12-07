@@ -1076,7 +1076,7 @@ button.natural-head {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 260px 1fr;
+  grid-template-columns: 260px minmax(0, 1fr);
   gap: 16px;
   margin-top: 8px;
 }
@@ -1088,6 +1088,7 @@ button.natural-head {
   flex-direction: column;
   gap: 8px;
   min-height: 0;
+  min-width: 0;
 }
 .ency-list .search-mini {
   flex: none;
@@ -1227,7 +1228,7 @@ button.natural-head {
 }
 @media (max-width: 760px) {
   .ency {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .ency.has-article .ency-list {
     display: none;
@@ -1273,8 +1274,12 @@ button.natural-head {
   background: var(--accent);
   transition: width 0.3s var(--ease-out);
 }
+/* A long part title must not widen the list (on a phone, the whole window then scrolled sideways). */
 .prop-part {
   flex: none;
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .prop-items .prop-part-head {
   margin-top: 8px;

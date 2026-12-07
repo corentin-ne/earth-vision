@@ -3,6 +3,7 @@ import type { WorldBundle } from './types';
 import { useWorld, loadWorld, closeWorld, toast, currentBundle, select, setTool } from './world/store';
 import { onBackButton, onOpenFile } from './native';
 import { loadBundle, saveBundle, saveThumb, lastWorld } from './io/db';
+import { bundledPending } from './io/bundled';
 import { readWorldFile } from './io/files';
 import { flushAutosave } from './world/persist';
 import { Home } from './ui/Home';
@@ -78,7 +79,7 @@ export default function App() {
 
   useEffect(() => {
     const id = lastWorld.get();
-    if (!id) {
+    if (!id || bundledPending()) {
       setView('home');
       return;
     }
