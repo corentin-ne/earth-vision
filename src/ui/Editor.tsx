@@ -48,7 +48,7 @@ import { AtmosphereHalo, ClimateLegend, PaperOverlay, SeaLevelControl } from './
 import { NameGeneratorWindow } from './NameGenerator';
 import { ClaudeWindow, openClaude } from './LoreTools';
 import { EncyclopediaWindow } from './Encyclopedia';
-import { ProposalsWindow, ProposalPreviewBar, openProposals } from './Proposals';
+import { ProposalsWindow, openProposals } from './Proposals';
 import { guessCulture } from '../world/cultures';
 
 export function Editor({ onHome }: { onHome: () => void }) {
@@ -99,7 +99,6 @@ export function Editor({ onHome }: { onHome: () => void }) {
       <NamesWindow />
       <EncyclopediaWindow />
       <ProposalsWindow />
-      <ProposalPreviewBar />
       <ClaudeWindow />
       <FlagGallery />
       <FlagLightbox />

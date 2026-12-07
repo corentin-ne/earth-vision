@@ -3,7 +3,7 @@
 // world itself, and applied, previewed or taken back as single undo steps.
 import { intersection, difference, type Geom } from 'polyclip-ts';
 import type { LngLat, Patch, Proposal, ProposalBook, ProposalStatus, RegionGeom, WorldDoc } from '../types';
-import { useWorld, commit, engine, endGroup, inGroup, undo, toast, transferRegions, createCountry, deleteCountry, cutRegions, mergeRegions, addCity, updateCity, updateRegion, updateCountry, freeColor } from './store';
+import { useWorld, commit, engine, endGroup, inGroup, undo, redo, toast, transferRegions, createCountry, deleteCountry, cutRegions, mergeRegions, addCity, updateCity, updateRegion, updateCountry, freeColor } from './store';
 import { pointInGeom, geomArea, labelPoint, bbox } from '../geo/engine';
 import { cityOwnersOf, distanceToEdgeKm } from './owners';
 import { loadBarriers } from '../geo/barriers';
@@ -166,6 +166,52 @@ export function dependentsOf(book: ProposalBook, id: string): string[] {
   return book.items
     .filter((x) => accepted.has(x.id) && (x.needs ?? []).some((n) => n.split('|').includes(id) && !n.split('|').some((o) => o !== id && accepted.has(o))))
     .map((x) => x.id);
+}
+
+/**
+ * What previewing or accepting an item brings along when it is locked: the items it needs (to
+ * accept first, in order: for "A|B" the first one that can be) and the variant it replaces (taken
+ * back first). `blocked` says why it cannot be done at all.
+ */
+export function planFor(book: ProposalBook, p: Proposal): { needs: string[]; swap: string | null; blocked: string | null } {
+  const none = { needs: [], swap: null, blocked: null };
+  if (p.status === 'accepted') return none;
+  const byId = new Map(book.items.map((x) => [x.id, x]));
+  const accepted = new Set(book.items.filter((x) => x.status === 'accepted').map((x) => x.id));
+  let swap: string | null = null;
+  const lock = lockOf(book, p);
+  if (lock?.kind === 'variant') {
+    const taken = byId.get(lock.taken)!;
+    const deps = dependentsOf(book, taken.id);
+    if (deps.length) return { ...none, blocked: `${taken.id} is accepted instead, and ${deps.join(', ')} need${deps.length > 1 ? '' : 's'} it` };
+    if (!taken.applied) return { ...none, blocked: `${taken.id} is accepted instead and cannot be taken back` };
+    swap = taken.id;
+    accepted.delete(taken.id);
+  }
+  const needs: string[] = [];
+  const seen = new Set<string>([p.id]);
+  const visit = (x: Proposal): string | null => {
+    for (const n of x.needs ?? []) {
+      const alts = n.split('|');
+      if (alts.some((a) => accepted.has(a) || needs.includes(a))) continue;
+      let ok = false;
+      for (const a of alts) {
+        const y = byId.get(a);
+        if (!y || seen.has(a) || y.status === 'refused') continue;
+        const l = lockOf(book, y);
+        if (l?.kind === 'variant' && l.taken !== swap) continue;
+        seen.add(a);
+        if (visit(y)) continue;
+        needs.push(a);
+        ok = true;
+        break;
+      }
+      if (!ok) return `it needs ${alts.join(' or ')}, which cannot be accepted`;
+    }
+    return null;
+  };
+  const why = visit(p);
+  return why ? { ...none, blocked: why } : { needs, swap, blocked: null };
 }
 
 // ── What an item touches ─────────────────────────────────────────────────────
@@ -650,43 +696,94 @@ let previewSeq = 0;
 
 /**
  * Shows an item on the map: its actions are applied as one undo step, to keep (accept) or to
- * drop (go back). Resolves to the problems met, if any.
+ * drop (go back). A locked item is shown with what it brings along (see `planFor`). Resolves to
+ * the problems met, if any.
  */
-export async function previewProposal(id: string): Promise<string[]> {
+export async function previewProposal(id: string, alone = false): Promise<string[]> {
   const { doc, proposalPreview } = get();
   const book = doc?.proposals;
   const p = book?.items.find((x) => x.id === id);
   if (!book || !p) return ['no such proposal'];
   if (proposalPreview) await dropPreview();
   if (p.status === 'accepted') return ['already on the map'];
-  const lock = lockOf(book, p);
-  if (lock) return [lock.kind === 'needs' ? `accept ${lock.missing.join(', ').replace(/\|/g, ' or ')} first` : `${lock.taken} is accepted instead`];
+  const plan = alone ? { needs: [], swap: null, blocked: null } : planFor(book, p);
+  if (plan.blocked) return [plan.blocked];
+  if (alone) {
+    const lock = lockOf(book, p);
+    if (lock) return [lock.kind === 'needs' ? `accept ${lock.missing.join(', ').replace(/\|/g, ' or ')} first` : `${lock.taken} is accepted instead`];
+  }
   endGroup();
   const group = `proposal:${id}:${++previewSeq}`;
   let run: Run = { problems: [], named: {}, merged: {} };
+  const problems: string[] = [];
   await inGroup(group, `Preview ${id}`, async () => {
-    run = await runActions(book, p);
+    let b = book;
+    if (plan.swap) {
+      const taken = book.items.find((x) => x.id === plan.swap)!;
+      commit(`Take back ${taken.id}`, { ...taken.applied!.undo });
+    }
+    // What it needs first, each seeing the pieces the ones before it named.
+    for (const n of plan.needs) {
+      const r = await runActions(b, book.items.find((x) => x.id === n)!);
+      problems.push(...r.problems.map((x) => `${n}: ${x}`));
+      b = { ...b, named: { ...b.named, ...r.named }, merged: { ...b.merged, ...r.merged } };
+    }
+    run = await runActions(b, p);
+    problems.push(...run.problems);
   });
   const top = get().past[get().past.length - 1];
   const changed = top?.group === group;
-  useWorld.setState({ proposalPreview: { id, group: changed ? group : null, problems: run.problems, named: run.named, merged: run.merged } });
-  return run.problems;
+  useWorld.setState({
+    proposalPreview: { id, group: changed ? group : null, problems, named: run.named, merged: run.merged, needs: plan.needs, swap: plan.swap },
+  });
+  return problems;
+}
+
+/** Shows the map as it was before the previewed change (true), or with it again (false). */
+export function previewBefore(before: boolean) {
+  const pv = get().proposalPreview;
+  if (!pv?.group || !!pv.before === before) return;
+  if (before) {
+    if (get().past[get().past.length - 1]?.group !== pv.group) return;
+    undo();
+  } else {
+    if (get().future[get().future.length - 1]?.group !== pv.group) return;
+    redo();
+  }
+  useWorld.setState({ proposalPreview: { ...pv, before } });
 }
 
 /** Leaves the preview: the map goes back to how it was. */
 export async function dropPreview() {
   const pv = get().proposalPreview;
   if (!pv) return;
-  const top = get().past[get().past.length - 1];
-  if (pv.group && top?.group === pv.group) undo();
+  if (pv.before) {
+    // Already undone: it only waits on the redo stack.
+    const future = get().future;
+    if (future[future.length - 1]?.group === pv.group) useWorld.setState({ future: future.slice(0, -1) });
+  } else {
+    const top = get().past[get().past.length - 1];
+    if (pv.group && top?.group === pv.group) undo();
+  }
   useWorld.setState({ proposalPreview: null });
 }
 
-/** Keeps what the preview shows: the item is accepted, in the same undo step as its changes. */
-export function keepPreview() {
-  const pv = get().proposalPreview;
+/**
+ * Keeps what the preview shows: the item is accepted, in the same undo step as its changes. A
+ * locked item's preview is dropped and it is accepted again with what it brings along, each a step.
+ */
+export function keepPreview(): void | Promise<string[]> {
+  let pv = get().proposalPreview;
   const book = get().doc?.proposals;
   if (!pv || !book) return;
+  if (pv.needs?.length || pv.swap) {
+    const id = pv.id;
+    return dropPreview().then(() => acceptProposal(id));
+  }
+  if (pv.before) {
+    previewBefore(false);
+    pv = get().proposalPreview!;
+  }
   const past = get().past;
   const top = past[past.length - 1];
   if (pv.group && top?.group !== pv.group) {
@@ -709,10 +806,28 @@ export function keepPreview() {
   useWorld.setState({ proposalPreview: null });
 }
 
-/** Accepts an item straight away: applies it and keeps it. */
-export async function acceptProposal(id: string): Promise<string[]> {
-  const problems = await previewProposal(id);
+/** Accepts one item that is not locked: applies it and keeps it. */
+async function acceptAlone(id: string): Promise<string[]> {
+  const problems = await previewProposal(id, true);
   if (get().proposalPreview?.id === id) keepPreview();
+  // keepPreview's last commit lands a tick later: let it, before the next item reads the book.
+  await new Promise((r) => setTimeout(r, 0));
+  return problems;
+}
+
+/** Accepts an item, with what it brings along when it is locked: the variant it replaces is taken back, what it needs is accepted first. */
+export async function acceptProposal(id: string): Promise<string[]> {
+  const book = get().doc?.proposals;
+  const p = book?.items.find((x) => x.id === id);
+  if (!book || !p) return ['no such proposal'];
+  if (p.status === 'accepted') return ['already on the map'];
+  const plan = planFor(book, p);
+  if (plan.blocked) return [plan.blocked];
+  if (get().proposalPreview) await dropPreview();
+  const problems: string[] = [];
+  if (plan.swap) takeBack(plan.swap);
+  for (const n of plan.needs) problems.push(...(await acceptAlone(n)).map((x) => `${n}: ${x}`));
+  problems.push(...(await acceptAlone(id)));
   return problems;
 }
 

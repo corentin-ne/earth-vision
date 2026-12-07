@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Polygon } from 'geojson';
 import type { WorldBundle } from '../src/types';
 import { useWorld, loadWorld, undo, redo, currentBundle } from '../src/world/store';
-import { readProposals, previewProposal, keepPreview, dropPreview, acceptProposal, setProposalStatus, takeBack, canTakeBack, decisionsText, describeAction, lockOf, dependentsOf } from '../src/world/proposals';
+import { readProposals, previewProposal, previewBefore, keepPreview, dropPreview, acceptProposal, setProposalStatus, takeBack, canTakeBack, decisionsText, describeAction, lockOf, dependentsOf, planFor } from '../src/world/proposals';
 import { exportAmap, importAmap } from '../src/io/amap';
 
 const sq = (x: number, y: number, s = 1): Polygon => ({ type: 'Polygon', coordinates: [[[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]]] });
@@ -192,7 +192,6 @@ describe('locks', () => {
   it('unlocks an item once what it needs is accepted', async () => {
     const book = () => S().doc!.proposals!;
     expect(lockOf(book(), item('T-3'))).toEqual({ kind: 'needs', missing: ['T-1|T-9', 'T-2'] });
-    expect(await acceptProposal('T-3')).toEqual(['accept T-1 or T-9, T-2 first']);
     await acceptProposal('T-9');
     await new Promise((r) => setTimeout(r, 0));
     expect(lockOf(book(), item('T-3'))).toEqual({ kind: 'needs', missing: ['T-2'] });
@@ -204,6 +203,44 @@ describe('locks', () => {
     expect(dependentsOf(book(), 'T-2')).toEqual(['T-3']);
     takeBack('T-2');
     expect(item('T-2').status).toBe('accepted');
+  });
+
+  it('a locked item brings what it needs along, in preview and when accepted', async () => {
+    expect(planFor(S().doc!.proposals!, item('T-3'))).toEqual({ needs: ['T-1', 'T-2'], swap: null, blocked: null });
+    expect(await previewProposal('T-3')).toEqual([]);
+    expect(S().doc!.regions[1].cid).toBe('BBB'); // T-1, shown with it
+    expect(S().doc!.regions[2]).toBeUndefined(); // T-3 itself
+    await dropPreview();
+    expect(S().doc!.regions[1].cid).toBe('AAA');
+    expect(S().doc!.regions[2]).toBeDefined();
+    expect(await acceptProposal('T-3')).toEqual([]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(['T-1', 'T-2', 'T-3'].map((x) => item(x).status)).toEqual(['accepted', 'accepted', 'accepted']);
+    expect(item('T-9').status).toBeUndefined();
+  });
+
+  it('a refused need is not brought along', () => {
+    setProposalStatus('T-1', 'refused');
+    expect(planFor(S().doc!.proposals!, item('T-3')).needs).toEqual(['T-9', 'T-2']);
+  });
+
+  it('shows the map before and after a preview', async () => {
+    await previewProposal('T-1');
+    expect(S().doc!.regions[1].cid).toBe('BBB');
+    previewBefore(true);
+    expect(S().doc!.regions[1].cid).toBe('AAA');
+    previewBefore(false);
+    expect(S().doc!.regions[1].cid).toBe('BBB');
+    previewBefore(true);
+    keepPreview();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(S().doc!.regions[1].cid).toBe('BBB');
+    expect(item('T-1').status).toBe('accepted');
+    await previewProposal('T-2');
+    previewBefore(true);
+    await dropPreview();
+    expect(S().future.length).toBe(0);
+    expect(Object.values(S().doc!.regions).some((r) => r.name === 'Sud')).toBe(false);
   });
 
   it('items that do the same land another way lock each other', async () => {
@@ -240,11 +277,18 @@ describe('locks', () => {
     expect(b.items.find((p) => p.id === 'T-2b')!.needs).toEqual(['T-1']);
   });
 
-  it('variants exclude each other', async () => {
+  it('variants exclude each other, and choosing the other one swaps them', async () => {
     const book = () => S().doc!.proposals!;
     expect(item('T-2b').variantOf).toBe('T-2');
     await acceptProposal('T-2b');
     await new Promise((r) => setTimeout(r, 0));
+    expect(S().doc!.regions[0].name).toBe('Autre');
     expect(lockOf(book(), item('T-2'))).toEqual({ kind: 'variant', taken: 'T-2b' });
+    expect(planFor(book(), item('T-2'))).toEqual({ needs: [], swap: 'T-2b', blocked: null });
+    expect(await acceptProposal('T-2')).toEqual([]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(item('T-2b').status).toBeUndefined();
+    expect(item('T-2').status).toBe('accepted');
+    expect(S().doc!.regions[0].name).toBe('R0');
   });
 });

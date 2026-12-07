@@ -1812,17 +1812,23 @@ export class MapController {
 
   // ── Camera ───────────────────────────────────────────────────────────────
 
-  fitBounds(b: [number, number, number, number] | null, maxZoom = 6, opts: { keepDetails?: boolean } = {}) {
+  /** `top` / `bottom`: pixels covered there (a card over the map), kept out of the frame. */
+  fitBounds(b: [number, number, number, number] | null, maxZoom = 6, opts: { keepDetails?: boolean; top?: number; bottom?: number } = {}) {
     // On a phone, showing something else on the map means getting the details out of the way.
     if (!opts.keepDetails && window.innerWidth <= 760) useWorld.setState({ detailsOpen: false });
     if (!b) return;
-    const pad = Math.min(120, Math.min(this.map.getContainer().clientWidth, this.map.getContainer().clientHeight) / 6);
+    const c = this.map.getContainer();
+    const pad = Math.min(120, Math.min(c.clientWidth, c.clientHeight) / 6);
+    // What is covered, but never so much that nothing is left to frame in.
+    const room = Math.max(0, c.clientHeight - 2 * pad - 120);
+    const top = Math.min(opts.top ?? 0, room / 3);
+    const bottom = Math.min(opts.bottom ?? 0, room - top);
     this.map.fitBounds(
       [
         [b[0], b[1]],
         [b[2], b[3]],
       ],
-      { padding: pad, maxZoom, duration: 900 },
+      { padding: { top: pad + top, bottom: pad + bottom, left: pad, right: pad }, maxZoom, duration: 900 },
     );
   }
 

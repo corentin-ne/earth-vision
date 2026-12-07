@@ -106,11 +106,14 @@ their code is kept under [`legacy/`](legacy/).
 - **Proposals** (World menu): a set of proposed changes to review one by one — each with its
   reasons (a report in markdown, one heading per proposal) and what it does to the map (a plan, one
   action per line: give regions to a country, merge, cut a region along a drawn outline, rename, new
-  country and capital, population, cities, snap a border onto rivers and crests). *Preview on the
-  map* applies it for you to look at, then *Accept* keeps it or *Go back* puts the map back;
-  *Refuse* and *Later* sort the rest. Decisions are saved in the world, every one goes through undo,
-  an accepted proposal can be *taken back* later (with a warning if those places were edited since),
-  and *Update their lore* asks Claude to rewrite the countries it touched. *Copy my decisions* gives
+  country and capital, population, cities, snap a border onto rivers and crests). *Review on the
+  map* shows them one card at a time over the map, each change drawn on the map as you get to it
+  (*Before* / *After* to compare): swipe right or ✓ to accept, left or ✕ to refuse, ↓ for later
+  (or the arrow keys), and a summary closes each part. A proposal that needs another comes with it,
+  and choosing a variant swaps it for the one accepted before. Decisions are saved in the world,
+  every one goes through undo (↶ on the card undoes the last one), an accepted proposal can be
+  *taken back* later (with a warning if those places were edited since), and *Lore* asks Claude to
+  rewrite the countries it touched. *Copy my decisions* gives
   the list back to whoever wrote them. Add proposals from report and plan files.
 - **Draw** (`D`): raise **new land** (click around it over the sea: it fits exactly against the coast
   it touches), draw **roads, railways, trade routes, sea lanes, front lines and claimed borders**,

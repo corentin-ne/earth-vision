@@ -235,8 +235,21 @@ export interface State {
   encyclopedia: string | null;
   /** The proposals window, open on an item ('' for none); null when closed. */
   proposalsOpen: string | null;
-  /** A proposal shown on the map, to keep or drop: its undo step (null when it changed nothing). */
-  proposalPreview: { id: string; group: string | null; problems: string[]; named: Record<string, number>; merged: Record<number, number> } | null;
+  /**
+   * A proposal shown on the map, to keep or drop: its undo step (null when it changed nothing).
+   * `needs` (applied first) and `swap` (taken back first) when it was locked; `before` while the
+   * map shows how it was before the change (the preview step then sits on the redo stack).
+   */
+  proposalPreview: {
+    id: string;
+    group: string | null;
+    problems: string[];
+    named: Record<string, number>;
+    merged: Record<number, number>;
+    needs?: string[];
+    swap?: string | null;
+    before?: boolean;
+  } | null;
   /** While a poster of one country or a few regions is made: everything else fades to grey. */
   posterFocus: { cid?: string; regions?: number[] } | null;
 }
