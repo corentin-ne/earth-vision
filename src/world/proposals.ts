@@ -275,6 +275,72 @@ export function boundsOf(book: ProposalBook, p: Proposal): [number, number, numb
   return b;
 }
 
+type Box = [number, number, number, number];
+
+const pointsOf = (g: RegionGeom) => (g.type === 'Polygon' ? g.coordinates.flat() : g.coordinates.flat(2));
+const ptKey = (c: number[]) => `${c[0].toFixed(5)},${c[1].toFixed(5)}`;
+
+/**
+ * Bounds of what an item changed on the map, from its undo step (the one previewed, or the one kept
+ * when it was accepted): the land that changed country, the outlines that moved, the cities.
+ * Falls back to the places it names when it changed no land (a rename).
+ */
+export function changeBounds(book: ProposalBook, p: Proposal): Box | null {
+  const { past, future, proposalPreview: pv, doc, geoms } = get();
+  let fwd: Patch = {};
+  let inv: Patch;
+  let undone = false;
+  if (pv?.id === p.id && pv.group) {
+    const e = [...past, ...future].find((x) => x.group === pv.group);
+    if (!e) return boundsOf(book, p);
+    [fwd, inv, undone] = [e.fwd, e.inv, !!pv.before];
+  } else if (p.status === 'accepted' && p.applied) inv = p.applied.undo;
+  else return boundsOf(book, p);
+
+  let b: Box | null = null;
+  const add = (x: Box | null) => {
+    if (x) b = b ? [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])] : x;
+  };
+  // Each touched region before and after the change. The map shows one of the two (before while
+  // a preview is undone); the patch on the other side holds what differs.
+  const pick = <T,>(now: T | undefined, o: Record<number, T | null> | undefined, k: number, useOther: boolean): T | null =>
+    useOther && o && k in o ? (o[k] ?? null) : (now ?? null);
+  const keys = [...new Set([fwd.regions, fwd.geoms, inv.regions, inv.geoms].flatMap((o) => Object.keys(o ?? {})).map(Number))];
+  const rows = keys.map((k) => ({
+    beforeG: pick(geoms[k], inv.geoms, k, !undone),
+    afterG: pick(geoms[k], fwd.geoms, k, undone),
+    beforeR: pick(doc!.regions[k], inv.regions, k, !undone),
+    afterR: pick(doc!.regions[k], fwd.regions, k, undone),
+  }));
+  if (rows.length > 400) {
+    // Half the world (snapping every border): all of it.
+    for (const r of rows) if (r.afterG) add(bbox(r.afterG));
+  } else {
+    // Land that changed country: where a region lies now, who had it before.
+    const before = rows.filter((r) => r.beforeG && r.beforeR).map((r) => ({ g: r.beforeG!, cid: r.beforeR!.cid, box: bbox(r.beforeG!) }));
+    for (const r of rows) {
+      if (!r.afterG || !r.afterR) continue;
+      const at = labelPoint(r.afterG);
+      if (!at) continue;
+      const was = before.find((x) => at[0] >= x.box[0] && at[0] <= x.box[2] && at[1] >= x.box[1] && at[1] <= x.box[3] && pointInGeom(at, x.g));
+      if (was && was.cid !== r.afterR.cid) add(bbox(r.afterG));
+    }
+    // Outlines that moved: points there after and not before, and the other way.
+    const pts = (gs: (RegionGeom | null)[]) => gs.filter((g): g is RegionGeom => !!g).flatMap(pointsOf);
+    const bPts = pts(rows.map((r) => r.beforeG));
+    const aPts = pts(rows.map((r) => r.afterG));
+    const bSet = new Set(bPts.map(ptKey));
+    const aSet = new Set(aPts.map(ptKey));
+    for (const c of aPts) if (!bSet.has(ptKey(c))) add([c[0], c[1], c[0], c[1]]);
+    for (const c of bPts) if (!aSet.has(ptKey(c))) add([c[0], c[1], c[0], c[1]]);
+  }
+  // A city (a capital) is a point: a little room around it.
+  for (const patch of [fwd, inv])
+    for (const [k, c] of Object.entries(patch.cities ?? {}))
+      for (const x of [c, doc!.cities[+k]]) if (x) add([x.lng - 1.5, x.lat - 1, x.lng + 1.5, x.lat + 1]);
+  return b ?? boundsOf(book, p);
+}
+
 /** An action in words: "Give Texas, Oklahoma to Mexique". */
 export function describeAction(doc: WorldDoc, book: ProposalBook, a: string): string {
   const [, verb, rest = ''] = a.match(VERB) ?? [];

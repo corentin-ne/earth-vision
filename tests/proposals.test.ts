@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Polygon } from 'geojson';
 import type { WorldBundle } from '../src/types';
 import { useWorld, loadWorld, undo, redo, currentBundle } from '../src/world/store';
-import { readProposals, previewProposal, previewBefore, keepPreview, dropPreview, acceptProposal, setProposalStatus, takeBack, canTakeBack, decisionsText, describeAction, lockOf, dependentsOf, planFor } from '../src/world/proposals';
+import { readProposals, previewProposal, previewBefore, keepPreview, dropPreview, acceptProposal, setProposalStatus, takeBack, canTakeBack, decisionsText, describeAction, lockOf, dependentsOf, planFor, changeBounds } from '../src/world/proposals';
 import { exportAmap, importAmap } from '../src/io/amap';
 
 const sq = (x: number, y: number, s = 1): Polygon => ({ type: 'Polygon', coordinates: [[[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]]] });
@@ -166,6 +166,19 @@ describe('reviewing', () => {
     expect(big).not.toBe(0);
     expect(S().doc!.regions[big].area).toBeGreaterThan(S().doc!.regions[0].area);
     expect(S().doc!.regions[0].name).toBe('R0');
+  });
+
+  it('frames what a change touched, in preview and once accepted', async () => {
+    const book = () => S().doc!.proposals!;
+    // T-2 cuts R0 (its neighbour R1's outline is touched too), never the whole of Bland it gives to.
+    await previewProposal('T-2');
+    const inside = (x: number[] | null) => !!x && x[0] >= 0 && x[1] >= 1 && x[2] <= 2 && x[3] <= 2 && x[0] === 0;
+    expect(inside(changeBounds(book(), item('T-2')))).toBe(true);
+    keepPreview();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(inside(changeBounds(book(), item('T-2')))).toBe(true);
+    await previewProposal('T-1');
+    expect(changeBounds(book(), item('T-1'))).toEqual([1, 1, 2, 2]);
   });
 
   it('keeps statuses in the saved file', async () => {

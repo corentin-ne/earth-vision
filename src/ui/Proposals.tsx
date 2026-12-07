@@ -18,7 +18,7 @@ import {
   canTakeBack,
   describeAction,
   placesOf,
-  boundsOf,
+  changeBounds,
   decisionsText,
   readProposals,
   lockOf,
@@ -282,9 +282,9 @@ function ProposalDeck({ id }: { id: string }) {
   const showing = pv?.id === id;
 
   const frame = (x: Proposal) => {
-    const b = boundsOf(get().doc!.proposals!, x);
+    const b = changeBounds(get().doc!.proposals!, x);
     const h = deck.current?.offsetHeight ?? 0;
-    if (b) mapCtl?.fitBounds(b, 6, { keepDetails: true, top: 70, bottom: h + 10 });
+    if (b) mapCtl?.fitBounds(b, 7, { keepDetails: true, top: 80, bottom: h + 8 });
   };
 
   // Each card shows its change on the map as soon as it is there.

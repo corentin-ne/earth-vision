@@ -1818,7 +1818,8 @@ export class MapController {
     if (!opts.keepDetails && window.innerWidth <= 760) useWorld.setState({ detailsOpen: false });
     if (!b) return;
     const c = this.map.getContainer();
-    const pad = Math.min(120, Math.min(c.clientWidth, c.clientHeight) / 6);
+    // Beside a card over the map, the room left is small: a thin margin, not the usual sixth.
+    const pad = opts.top || opts.bottom ? 28 : Math.min(120, Math.min(c.clientWidth, c.clientHeight) / 6);
     // What is covered, but never so much that nothing is left to frame in.
     const room = Math.max(0, c.clientHeight - 2 * pad - 120);
     const top = Math.min(opts.top ?? 0, room / 3);
