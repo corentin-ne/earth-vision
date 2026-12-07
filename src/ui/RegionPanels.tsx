@@ -1,4 +1,5 @@
 import { isEarthWorld, realLine } from '../world/lists';
+import { GuideButton } from './AIExtras';
 import { useMemo, useState } from 'react';
 import type { Region } from '../types';
 import {
@@ -272,6 +273,7 @@ export function CityPanel({ id }: { id: number }) {
       </div>
       <CityPlanSection id={id} />
       <Section title="Lore">
+        <GuideButton cityId={id} />
         <LoreField value={city.notes ?? ''} ai={{ kind: 'city', id }} placeholder="Founding, landmarks, people…" onCommit={(notes) => updateCity(id, { notes: notes || undefined }, 'Edit lore')} />
         <Backlinks name={city.name} />
       </Section>

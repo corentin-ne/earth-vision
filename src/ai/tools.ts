@@ -14,6 +14,7 @@ import { setOverlord } from '../world/edits';
 import { mapCtl } from '../map/controller';
 import { MORE_TOOLS, MORE_NAMES, runMoreTool } from './toolsMore';
 import { CITY_TOOLS, CITY_NAMES, runCityTool } from './toolsCity';
+import { mapPicture } from './picture';
 
 const get = () => useWorld.getState();
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
@@ -136,6 +137,12 @@ export const TOOLS: ToolDef[] = [
     description: 'Fly the map to a country or regions, and select it, so I can see what you are talking about.',
     input_schema: { type: 'object', properties: { code: { type: 'string' }, region_ids: { type: 'array', items: { type: 'number' } } } },
   },
+  {
+    name: 'look_at_map',
+    description:
+      'Take a picture of the map as it is on screen and look at it: to judge how it reads (odd borders, enclaves, colours too close between neighbours, labels), or to see a place. Give code or region_ids to frame them first. The picture shows the current map style and layers.',
+    input_schema: { type: 'object', properties: { code: { type: 'string' }, region_ids: { type: 'array', items: { type: 'number' } } } },
+  },
   ...MORE_TOOLS,
   ...CITY_TOOLS,
 ];
@@ -146,6 +153,8 @@ export interface ToolOutcome {
   error?: boolean;
   /** A short line for the user, when the call changed something. */
   done?: string;
+  /** A picture to show Claude (JPEG, base64). */
+  image?: string;
 }
 
 function countryLine(doc: WorldDoc, cid: string, area: number, n: number): string {
@@ -165,7 +174,7 @@ function sentencesAround(text: string, name: string): string[] {
 export async function runTool(name: string, input: Record<string, any>): Promise<ToolOutcome> {
   const doc = get().doc;
   if (!doc) return { result: 'No world is open.', error: true };
-  const reads = ['list_countries', 'search', 'get_country', 'get_regions', 'get_city', 'lore_mentioning', 'show', 'timeline'];
+  const reads = ['list_countries', 'search', 'get_country', 'get_regions', 'get_city', 'lore_mentioning', 'show', 'timeline', 'look_at_map'];
   const readOnly = (name === 'city_plan' && ['list', 'read', 'real_areas'].includes(input.action)) || (name === 'transit' && input.action === 'real_lines');
   if (get().present && !reads.includes(name) && !readOnly)
     return { result: 'The map shows a past chapter of the timeline: nothing can be changed until it shows the present again (timeline action "view" with id "").', error: true };
@@ -363,6 +372,19 @@ export async function runTool(name: string, input: Record<string, any>): Promise
       const id = createAlliance(name, members ?? []);
       if (input.color) updateAlliance(id, { color: input.color });
       return { result: `Created ${name}.`, done: `Created the alliance ${name}` };
+    }
+    case 'look_at_map': {
+      let box: [number, number, number, number] | null = null;
+      const cid = input.code ? Object.keys(doc.countries).find((k) => k.toUpperCase() === String(input.code).toUpperCase()) : undefined;
+      if (cid) box = countryBounds(cid);
+      else if (Array.isArray(input.region_ids)) box = boundsOf(input.region_ids.map(Number));
+      if (box) {
+        mapCtl?.fitBounds(box, 7, { keepDetails: true });
+        await new Promise((r) => setTimeout(r, 1800));
+      }
+      const pic = await mapPicture().catch(() => null);
+      if (!pic) return { result: 'No picture could be taken (the map is not on screen).', error: true };
+      return { result: `The map${cid ? ` around ${doc.countries[cid].name}` : ''}, as it is on screen.`, image: pic };
     }
     case 'show': {
       let box: [number, number, number, number] | null = null;

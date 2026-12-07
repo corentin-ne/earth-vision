@@ -75,6 +75,14 @@
 - [x] One-tap lore on every country, region and city: write, expand, rewrite, shorten, darker, legend, harmonise shared history
 - [x] Lore window sends requests directly, or writes every batch on its own
 
+## Done (2.37)
+- [x] Talk to a historian, diplomat, citizen, ruler, rebel or merchant of any country, in character
+- [x] Fill every country's details at once (leader, language, currency…), in agreement with the lore
+- [x] Names of a country's regions and cities in its own language, consistent from place to place
+- [x] Claude looks at the map (a picture) to judge borders, enclaves and colours; attach the map to any question
+- [x] A whole world from one sentence ("What if Rome never fell?"), from the home screen
+- [x] Travel guide of a city, with its plan and transit drawn, saved to its lore or downloaded
+
 ## Next
 - [ ] Wars & events: front lines and battles tied to dates on the timeline
 - [ ] Relief at zoom 6 (would need a finer source than Natural Earth)

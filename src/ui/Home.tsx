@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { openAISettings } from '../ai/settings';
+import { openAISettings, hasKey } from '../ai/settings';
+import { setPendingIdea } from '../ai/features';
 import { AISettingsWindow } from './AISettings';
 import type { WorldBundle, WorldDoc, WorldMeta } from '../types';
 import { addBundledWorld } from '../io/bundled';
@@ -162,6 +163,8 @@ export function Home({ onOpen, busy }: { onOpen: (b: WorldBundle, isNew: boolean
       return historicalEarth(blank, fc, era, modern);
     });
 
+  const [ideaOpen, setIdeaOpen] = useState(false);
+  const [idea, setIdea] = useState('');
   const newWorld = (kind: 'earth' | 'blank' | 'fantasy' | 'history') => {
     if (kind === 'history') {
       setNewMenu(true);
@@ -239,6 +242,32 @@ export function Home({ onOpen, busy }: { onOpen: (b: WorldBundle, isNew: boolean
                 <NewOption icon="globe" title="Real Earth" sub="Today's countries over ~4,600 regions" onClick={() => newWorld('earth')} />
                 <NewOption icon="sparkle" title="Fantasy Earth" sub="Invented nations, names & capitals" onClick={() => newWorld('fantasy')} />
                 <NewOption icon="brush" title="Blank Earth" sub="All land unclaimed — paint from scratch" onClick={() => newWorld('blank')} />
+                <NewOption icon="quill" title="From an idea (Claude)" sub="“What if Rome never fell?” — Claude redraws the Earth, writes the lore" onClick={() => (hasKey() ? setIdeaOpen(!ideaOpen) : openAISettings('key'))} />
+                {ideaOpen && (
+                  <div className="idea-box">
+                    <textarea
+                      rows={3}
+                      autoFocus
+                      value={idea}
+                      placeholder="What if the Mongols had conquered Europe? A world where the Hanseatic League became a state…"
+                      onChange={(e) => setIdea(e.target.value)}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    />
+                    <small className="hint">Starts from today's Earth. Claude works for several minutes and many steps (a few dollars with Opus, less with Sonnet). Every step can be undone.</small>
+                    <button
+                      className="btn primary"
+                      disabled={!idea.trim()}
+                      onClick={() => {
+                        setPendingIdea(idea);
+                        setNewMenu(false);
+                        setIdeaOpen(false);
+                        newWorld('earth');
+                      }}
+                    >
+                      <Icon name="sparkle" size={14} /> Build this world
+                    </button>
+                  </div>
+                )}
                 <NewOption icon="clock" title="Historical Earth" sub="The borders of a year in the past, from 323 BC to 1994" onClick={() => setEraMenu(!eraMenu)} />
                 {eraMenu && (
                   <div className="era-list">

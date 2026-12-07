@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { CountryAIActions } from './AIExtras';
 import { hasKey } from '../ai/settings';
 import { harmonise } from '../ai/lore';
 import {
@@ -274,6 +275,7 @@ export function CountryPanel({ cid }: { cid: string }) {
             updateCountry(cid, { notes }, 'Edit lore');
             if (hasKey() && notes.trim()) toast('Lore saved', 'ok', { label: 'Make the neighbours agree', run: () => harmonise({ kind: 'country', cid }) });
           }} />
+          <CountryAIActions cid={cid} />
           <div className="actions">
             <button className="btn" onClick={() => openClaude(cid)} title="Copy a request with everything the map knows, paste Claude's answer back">
               <Icon name="sparkle" size={15} /> Write with Claude

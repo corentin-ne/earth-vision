@@ -1,7 +1,7 @@
 // The chat with Claude, docked beside the map: ask for lore, borders, new countries, shared
 // histories made to agree… Claude reads and changes the world with its tools.
 import { useEffect, useMemo, useRef } from 'react';
-import { useChat, sendChat, stopChat, clearChat, retryChat, undoTurn, openChat, syncChatWorld, type ChatItem } from '../ai/chat';
+import { useChat, sendChat, stopChat, clearChat, retryChat, undoTurn, openChat, syncChatWorld, setPersona, attachMapPicture, ROLES, type ChatItem } from '../ai/chat';
 import { useAI, useHasKey, openAISettings, MODELS } from '../ai/settings';
 import { useWorld, toast } from '../world/store';
 import { copyText } from '../world/lists';
@@ -12,8 +12,20 @@ import { Icon } from './icons';
 function useSuggestions(): string[] {
   const doc = useWorld((s) => s.doc);
   const sel = useWorld((s) => s.selection);
+  const persona = useChat((s) => s.persona);
   return useMemo(() => {
     if (!doc) return [];
+    if (persona && doc.countries[persona.cid]) {
+      const n = doc.countries[persona.cid].name;
+      return [
+        'Introduce yourself',
+        `What do people in ${n} think of their neighbours?`,
+        `What is the greatest wound in the history of ${n}?`,
+        'What does your country want, that it cannot say openly?',
+        'Tell me a story your grandmother told you',
+        'What would make your country go to war?',
+      ];
+    }
     const c = sel.cid ? doc.countries[sel.cid] : null;
     if (sel.regions.length && !c) {
       const r = doc.regions[sel.regions[0]];
@@ -41,7 +53,7 @@ function useSuggestions(): string[] {
       'Which border on this map is the least plausible? Fix it and tell its story',
       'Write a timeline of the last 300 years of this world',
     ];
-  }, [doc, sel]);
+  }, [doc, sel, persona]);
 }
 
 export function AIChatPanel() {
@@ -108,6 +120,7 @@ function Chat() {
         </button>
       </div>
 
+      {ok && <PersonaBar />}
       {!ok ? (
         <div className="ai-chat-empty">
           <Icon name="sparkle" size={28} />
@@ -141,6 +154,7 @@ function Chat() {
             </div>
           )}
           <div className="ai-chat-input">
+            <PictureChip />
             {selName && <div className="ai-ctx" title="Claude knows what is selected: say “this country”, “here”…">
               <Icon name="target" size={12} /> {selName}
             </div>}
@@ -166,6 +180,9 @@ function Chat() {
                 }
               }}
             />
+            <button className="icon-btn" disabled={busy} onClick={() => void attachMapPicture(!useChat.getState().picture)} title="Show Claude the map as it is on screen">
+              <Icon name="camera" size={16} />
+            </button>
             {busy ? (
               <button className="btn" onClick={stopChat} title="Stop (Esc)">
                 <Icon name="pause" size={15} /> Stop
@@ -185,7 +202,18 @@ function Chat() {
 function Bubble({ item }: { item: ChatItem }) {
   const isLast = useChat((s) => s.items[s.items.length - 1]?.id === item.id);
   const busy = useChat((s) => s.busy);
-  if (item.role === 'user') return <div className="ai-msg user">{item.text}</div>;
+  if (item.note) return <div className="ai-note">{item.text}</div>;
+  if (item.role === 'user')
+    return (
+      <div className="ai-msg user">
+        {item.picture && (
+          <div className="ai-pic-tag">
+            <Icon name="camera" size={11} /> with a picture of the map
+          </div>
+        )}
+        {item.text}
+      </div>
+    );
   return (
     <div className={'ai-msg assistant' + (item.streaming ? ' streaming' : '')}>
       {item.read && item.read.length > 0 && (
@@ -237,3 +265,62 @@ function Bubble({ item }: { item: ChatItem }) {
     </div>
   );
 }
+
+/** Who Claude plays: itself, or someone of a country (historian, diplomat, citizen…). */
+function PersonaBar() {
+  const persona = useChat((s) => s.persona);
+  const doc = useWorld((s) => s.doc);
+  const sel = useWorld((s) => s.selection.cid);
+  if (!doc) return null;
+  const cid = persona?.cid ?? (sel && doc.countries[sel] ? sel : '');
+  const countries = Object.values(doc.countries).sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <div className={'ai-persona' + (persona ? ' on' : '')}>
+      <span className="ai-persona-label">Talk to</span>
+      <select
+        value={persona ? persona.role : ''}
+        onChange={(e) => {
+          const role = e.target.value;
+          if (!role) return setPersona(null);
+          const c = cid || countries[0]?.cid;
+          if (c) setPersona({ cid: c, role });
+        }}
+        title="Claude, or someone of a country, who answers with its views and its grudges"
+      >
+        <option value="">Claude</option>
+        {ROLES.map((r) => (
+          <option key={r.id} value={r.id}>
+            a {r.label.toLowerCase()}
+          </option>
+        ))}
+      </select>
+      {persona && (
+        <>
+          <span className="ai-persona-label">of</span>
+          <select value={persona.cid} onChange={(e) => setPersona({ ...persona, cid: e.target.value })}>
+            {countries.map((c) => (
+              <option key={c.cid} value={c.cid}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PictureChip() {
+  const pic = useChat((s) => s.picture);
+  if (!pic) return null;
+  return (
+    <div className="ai-ctx ai-pic">
+      <img src={`data:image/jpeg;base64,${pic}`} alt="" />
+      The map goes with your message
+      <button className="link" onClick={() => void attachMapPicture(false)}>
+        remove
+      </button>
+    </div>
+  );
+}
+

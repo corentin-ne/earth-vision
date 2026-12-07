@@ -4,8 +4,9 @@ import { useAI, addUsage } from './settings';
 
 export type TextBlock = { type: 'text'; text: string };
 export type ToolUseBlock = { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> };
-export type ToolResultBlock = { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean };
-export type Block = TextBlock | ToolUseBlock | ToolResultBlock;
+export type ImageBlock = { type: 'image'; source: { type: 'base64'; media_type: 'image/jpeg' | 'image/png'; data: string } };
+export type ToolResultBlock = { type: 'tool_result'; tool_use_id: string; content: string | (TextBlock | ImageBlock)[]; is_error?: boolean };
+export type Block = TextBlock | ToolUseBlock | ToolResultBlock | ImageBlock;
 export interface Message {
   role: 'user' | 'assistant';
   content: string | Block[];

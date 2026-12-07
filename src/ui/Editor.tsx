@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type HTMLAttributes, type RefObject } from 'react';
+import { GuideWindow } from './AIExtras';
+import { fillAllDetails, usePendingIdea, ideaPrompt } from '../ai/features';
+import { askInChat, sendChat } from '../ai/chat';
+import { hasKey } from '../ai/settings';
 import { MapController, setMapCtl, mapCtl } from '../map/controller';
 import {
   useWorld,
@@ -105,6 +109,8 @@ export function Editor({ onHome }: { onHome: () => void }) {
       <ProposalsWindow />
       <ClaudeWindow />
       <AISettingsWindow />
+      <GuideWindow />
+      <PendingIdea />
       {!zen && <AIChatPanel />}
       <FlagGallery />
       <FlagLightbox />
@@ -456,6 +462,12 @@ function TopBar({ onHome }: { onHome: () => void }) {
             </button>
             <button onClick={tool(() => openClaude(useWorld.getState().selection.cid ?? undefined))}>
               <Icon name="quill" size={15} /> <span className="grow">Write lore in batches</span>
+            </button>
+            <button onClick={tool(() => (hasKey() ? void fillAllDetails(false) : openAISettings('key')))}>
+              <Icon name="list" size={15} /> <span className="grow">Fill every country's details (Claude)</span>
+            </button>
+            <button onClick={tool(() => (hasKey() ? askInChat('Look at the map (look_at_map, and a few close-ups of the busiest areas) and tell me what reads badly: odd borders, enclaves and exclaves, neighbours with colours too close, crowded or missing labels. Suggest fixes, and make the easy ones (colours) if I agree.') : openAISettings('key')))}>
+              <Icon name="eye" size={15} /> <span className="grow">Claude looks at the map</span>
             </button>
             <button onClick={tool(() => openProposals())}>
               <Icon name="list" size={15} /> <span className="grow">Proposals</span>
@@ -1081,6 +1093,24 @@ function DesktopToolDock() {
   );
 }
 
+/** A world made from an idea on the home screen: once it is open, the chat starts building it. */
+function PendingIdea() {
+  const idea = usePendingIdea((s) => s.idea);
+  const doc = useWorld((s) => s.doc);
+  useEffect(() => {
+    if (!idea || !doc) return;
+    usePendingIdea.setState({ idea: null });
+    if (!hasKey()) {
+      openAISettings('key');
+      return;
+    }
+    openChat(true);
+    // A world takes many steps: more rounds than an ordinary question.
+    setTimeout(() => void sendChat(ideaPrompt(idea), { rounds: 120 }), 600);
+  }, [idea, doc]);
+  return null;
+}
+
 /** Opens the chat with Claude (or asks for a key first). */
 function ChatButton() {
   const open = useChat((s) => s.open);
@@ -1115,6 +1145,7 @@ const PHONE_MORE: [string, { id: string; label: string; icon: IconName; run: () 
       { id: 'chat', label: 'Chat with Claude', icon: 'sparkle', run: () => openChat(true) },
       { id: 'claude', label: 'Lore in batches', icon: 'quill', run: () => openClaude(useWorld.getState().selection.cid ?? undefined) },
       { id: 'aisettings', label: 'Claude settings', icon: 'tune', run: () => openAISettings('key') },
+      { id: 'aidetails', label: 'Fill details (Claude)', icon: 'list', run: () => (hasKey() ? void fillAllDetails(false) : openAISettings('key')) },
       { id: 'proposals', label: 'Proposals', icon: 'list', run: () => openProposals() },
       { id: 'random', label: 'Random country', icon: 'dice', run: () => surprise() },
     ],

@@ -104,6 +104,11 @@ their code is kept under [`legacy/`](legacy/).
   - **One-tap lore** under every country, region and city: write, expand, rewrite, shorten, darker,
     add a legend, and *Harmonise* (the neighbours' lore made to agree).
   - The lore window **sends** requests itself, or writes every batch in turn.
+  - **Talk to someone of a country** (a historian, diplomat, citizen, ruler, rebel or merchant), who
+    answers in character, with its views and its grudges.
+  - **Fill every country's details** at once, **names in a country's own language** for all its
+    places, **Claude looks at the map** (a picture) to judge how it reads, a **travel guide** of any
+    city with its plan drawn, and **a whole world from one sentence** (home screen, *New world*).
   - **The prompt is editable part by part** (Settings → Prompt): tone, style, history, geography,
     shared history, your own rules; switch parts off, reorder, preview.
 - **Write lore with Claude** (Lore tab, World menu): Earth Vision writes a request with all of that,

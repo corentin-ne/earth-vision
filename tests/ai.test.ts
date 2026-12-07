@@ -198,3 +198,60 @@ describe('city plan and transit tools', () => {
     expect((await runTool('city_plan', { action: 'list' })).result).toContain('Acity');
   });
 });
+
+describe('answers of the extra features', async () => {
+  const { firstJson, readRenames } = await import('../src/ai/features');
+  it('finds the JSON object in an answer, even in a code block with braces in strings', () => {
+    expect(firstJson('Here you go:\n```json\n{"FRA": {"Motto": "Liberté {et} égalité"}, "DEU": {"Leader": "Ada"}}\n```\nEnjoy')).toEqual({
+      FRA: { Motto: 'Liberté {et} égalité' },
+      DEU: { Leader: 'Ada' },
+    });
+    expect(firstJson('no json here')).toBeNull();
+  });
+  it('reads renames only for the places asked', () => {
+    const a = readRenames('REGION 12 -> Lutèce\n- CITY 4 → « Burdigala »\nREGION 99 -> Nowhere\nsome remark\ncity 5: Tolosa', new Set([12]), new Set([4, 5]));
+    expect(a).toEqual(['RENAME REGION 12 -> Lutèce', 'RENAME CITY 4 -> Burdigala', 'RENAME CITY 5 -> Tolosa']);
+  });
+  it('look_at_map says so when there is no map on screen', async () => {
+    loadWorld(bundle());
+    const r = await runTool('look_at_map', {});
+    expect(r.error).toBe(true);
+  });
+});
+
+describe('features against a fake Claude', async () => {
+  const { vi } = await import('vitest');
+  const { useAI } = await import('../src/ai/settings');
+  const { fillAllDetails, renamePlaces } = await import('../src/ai/features');
+  const answer = (text: string) => {
+    const ev = (o: object) => `data: ${JSON.stringify(o)}\n\n`;
+    const body = [
+      ev({ type: 'message_start', message: { usage: { input_tokens: 5 } } }),
+      ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+      ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }),
+      ev({ type: 'content_block_stop', index: 0 }),
+      ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 9 } }),
+    ].join('');
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  it('fills empty details and renames places, each as one undo step', async () => {
+    useAI.setState({ key: 'sk-ant-test-key-123456' });
+    loadWorld(bundle());
+    const fetchMock = vi.fn(async () => answer('```json\n{"AAA": {"Leader": "Queen Ada"}, "BBB": {"Leader": "Duke Bo"}}\n```'));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await fillAllDetails(false)).toBe(2);
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect((init.headers as Record<string, string>)['x-api-key']).toBe('sk-ant-test-key-123456');
+    expect(useWorld.getState().doc!.countries.BBB.fields.Leader).toBe('Duke Bo');
+
+    vi.stubGlobal('fetch', vi.fn(async () => answer('REGION 0 -> Alaborg\nREGION 1 -> Alavik')));
+    expect(await renamePlaces('AAA')).toBe(2);
+    expect(useWorld.getState().doc!.regions[1].name).toBe('Alavik');
+    undo();
+    expect(useWorld.getState().doc!.regions[0].name).toBe('R0');
+    expect(useWorld.getState().doc!.regions[1].name).toBe('R1');
+    undo();
+    expect(useWorld.getState().doc!.countries.BBB.fields.Leader).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+});
