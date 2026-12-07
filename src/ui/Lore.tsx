@@ -48,7 +48,7 @@ export function followLink(t: Target) {
 }
 
 /** A text's `[[links]]` as buttons; links to nothing show as plain names. */
-function linkify(text: string, doc: WorldDoc, go: (t: Target) => void, key: number): ReactNode[] {
+export function linkify(text: string, doc: WorldDoc, go: (t: Target) => void, key: number): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /\[\[([^\]]+)\]\]/g;
   let last = 0;

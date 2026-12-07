@@ -131,7 +131,14 @@ function Chat() {
         </div>
       ) : (
         <>
-          <div className="ai-chat-list" ref={list}>
+          <div
+            className="ai-chat-list"
+            ref={list}
+            onClickCapture={(e) => {
+              // On a phone the chat covers the map: make way for the place a link goes to.
+              if ((e.target as HTMLElement).closest('.lore-link') && window.innerWidth < 760) openChat(false);
+            }}
+          >
             {!items.length && (
               <div className="ai-chat-empty">
                 <p>
@@ -222,7 +229,7 @@ function Bubble({ item }: { item: ChatItem }) {
           {item.read.length > 6 ? '…' : ''}
         </div>
       )}
-      {item.text ? <Markdown text={item.text} /> : item.streaming ? <div className="ai-dots"><i /><i /><i /></div> : null}
+      {item.text ? <Markdown text={item.text} links /> : item.streaming ? <div className="ai-dots"><i /><i /><i /></div> : null}
       {item.did && item.did.length > 0 && (
         <ul className={'ai-did' + (item.undone ? ' undone' : '')}>
           {item.did.map((d, i) => (

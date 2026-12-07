@@ -74,7 +74,7 @@ export function GuideWindow() {
   return (
     <Window icon="book" title={`Travel guide · ${t.name}`} onClose={close} wide className="guide-window">
       {hasPlan(city) && <PlanSketch plan={planOf(city)} />}
-      <div className="guide-text">{text ? <Markdown text={text} /> : busy ? <p className="hint">Claude is writing the guide…</p> : null}</div>
+      <div className="guide-text">{text ? <Markdown text={text} links /> : busy ? <p className="hint">Claude is writing the guide…</p> : null}</div>
       <div className="actions">
         <input className="ai-wish" value={wish} placeholder="Wish for another version: for families, by night, in 1900…" onChange={(e) => setWish(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
         <button className="btn" disabled={busy} onClick={() => writeGuide(city, wish)}>

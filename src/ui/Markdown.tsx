@@ -1,21 +1,27 @@
 // A little markdown, enough for reports: headings, paragraphs, lists, tables, quotes, rules,
 // **bold**, *italics* and `code`. Text only: nothing is ever read as HTML.
 import { Fragment, useMemo, type ReactNode } from 'react';
+import { useWorld } from '../world/store';
+import { followLink, linkify } from './Lore';
 
-function inline(text: string, key: number): ReactNode[] {
+/** Turns the plain parts of a line into nodes: `[[Name]]` links when asked, else text. */
+type Plain = (text: string, key: number) => ReactNode[];
+const asText: Plain = (text, key) => [<Fragment key={key}>{text}</Fragment>];
+
+function inlineWith(text: string, key: number, plain: Plain = asText): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`)/g;
   let last = 0;
   let k = key;
   for (const m of text.matchAll(re)) {
-    if (m.index! > last) out.push(<Fragment key={k++}>{text.slice(last, m.index)}</Fragment>);
+    if (m.index! > last) out.push(...plain(text.slice(last, m.index), (k += 50)));
     const t = m[0];
-    if (t.startsWith('**')) out.push(<strong key={k++}>{t.slice(2, -2)}</strong>);
+    if (t.startsWith('**')) out.push(<strong key={k++}>{plain(t.slice(2, -2), (k += 50))}</strong>);
     else if (t.startsWith('`')) out.push(<code key={k++}>{t.slice(1, -1)}</code>);
-    else out.push(<em key={k++}>{t.slice(1, -1)}</em>);
+    else out.push(<em key={k++}>{plain(t.slice(1, -1), (k += 50))}</em>);
     last = m.index! + t.length;
   }
-  if (last < text.length) out.push(<Fragment key={k++}>{text.slice(last)}</Fragment>);
+  if (last < text.length) out.push(...plain(text.slice(last), (k += 50)));
   return out;
 }
 
@@ -27,8 +33,12 @@ const cells = (line: string) =>
     .split('|')
     .map((c) => c.trim());
 
-export function Markdown({ text, className }: { text: string; className?: string }) {
+/** `links`: `[[Name]]` becomes a link to that country, city, region or place on the map. */
+export function Markdown({ text, className, links }: { text: string; className?: string; links?: boolean }) {
+  const doc = useWorld((s) => (links ? s.doc : null));
   const nodes = useMemo(() => {
+    const plain: Plain = doc ? (t, key) => linkify(t, doc, followLink, key) : asText;
+    const inline = (t: string, key: number) => inlineWith(t, key, plain);
     const lines = text.split(/\r?\n/);
     const out: ReactNode[] = [];
     let k = 0;
@@ -110,6 +120,6 @@ export function Markdown({ text, className }: { text: string; className?: string
       out.push(<p key={k++}>{inline(para.join(' '), 0)}</p>);
     }
     return out;
-  }, [text]);
+  }, [text, doc]);
   return <div className={'md' + (className ? ' ' + className : '')}>{nodes}</div>;
 }

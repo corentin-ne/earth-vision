@@ -530,7 +530,7 @@ function ProposalDeck({ id }: { id: string }) {
                 <Icon name="link" size={14} /> {deps.join(', ')} need{deps.length > 1 ? '' : 's'} this one.
               </p>
             )}
-            {more ? <Markdown text={p.body || ''} /> : head ? <Markdown text={head} /> : <p className="hint">No description.</p>}
+            {more ? <Markdown text={p.body || ''} links /> : head ? <Markdown text={head} links /> : <p className="hint">No description.</p>}
             {more && p.actions.length > 0 && (
               <details className="prop-actions" open={p.actions.length <= 8}>
                 <summary>
