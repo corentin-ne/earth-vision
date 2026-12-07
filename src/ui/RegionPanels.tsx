@@ -272,7 +272,7 @@ export function CityPanel({ id }: { id: number }) {
       </div>
       <CityPlanSection id={id} />
       <Section title="Lore">
-        <LoreField value={city.notes ?? ''} placeholder="Founding, landmarks, people…" onCommit={(notes) => updateCity(id, { notes: notes || undefined }, 'Edit lore')} />
+        <LoreField value={city.notes ?? ''} ai={{ kind: 'city', id }} placeholder="Founding, landmarks, people…" onCommit={(notes) => updateCity(id, { notes: notes || undefined }, 'Edit lore')} />
         <Backlinks name={city.name} />
       </Section>
       <p className="hint">With the City tool (C) you can drag cities around and click the map to add new ones.</p>

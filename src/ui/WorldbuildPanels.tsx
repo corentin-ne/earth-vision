@@ -68,7 +68,7 @@ export function RegionExtras({ region: r }: { region: Region }) {
         </label>
       )}
       <Section title="Lore">
-        <LoreField value={r.notes ?? ''} placeholder="What happened here…" onCommit={(notes) => updateRegion(r.id, { notes: notes || undefined }, 'Edit lore')} />
+        <LoreField value={r.notes ?? ''} ai={{ kind: 'region', id: r.id }} placeholder="What happened here…" onCommit={(notes) => updateRegion(r.id, { notes: notes || undefined }, 'Edit lore')} />
         <Backlinks name={r.name} />
       </Section>
       <div className="danger-zone">

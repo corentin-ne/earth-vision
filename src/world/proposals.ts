@@ -925,3 +925,14 @@ export function decisionsText(book: ProposalBook): string {
   const line = (label: string, ids: string[]) => `${label} (${ids.length}): ${ids.join(', ') || '—'}`;
   return [book.title, line('Accepted', by('accepted')), line('Refused', by('refused')), line('Later', by('later')), line('To review', by(undefined))].join('\n');
 }
+
+/**
+ * Runs map actions written in the plan language ("MOVE 12,13 -> ABC", "CARVE 7 | Name | …")
+ * outside any book of proposals (Claude's chat uses it). Returns what could not be done, and
+ * the regions created by name (a CARVE's new piece), usable by later actions as "@Name".
+ */
+export async function runActionList(actions: string[], named: Record<string, number> = {}): Promise<{ problems: string[]; named: Record<string, number> }> {
+  const book: ProposalBook = { title: '', parts: {}, items: [], named: { ...named } };
+  const run = await runActions(book, { id: 'AI-1', title: '', body: '', actions });
+  return { problems: run.problems, named: { ...named, ...run.named } };
+}

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { openAISettings } from '../ai/settings';
+import { AISettingsWindow } from './AISettings';
 import type { WorldBundle, WorldDoc, WorldMeta } from '../types';
 import { addBundledWorld } from '../io/bundled';
 import { listWorlds, deleteWorld, loadBundle, loadDoc, renameWorld, duplicateWorld, loadThumbs, saveThumb, mainWorld, storageUsage } from '../io/db';
@@ -206,6 +208,7 @@ export function Home({ onOpen, busy }: { onOpen: (b: WorldBundle, isNew: boolean
       onClick={() => newMenu && setNewMenu(false)}
     >
       <div className="home-bg" />
+      <AISettingsWindow />
       <div className="home-inner">
         <header className="home-top">
           <div className="logo">
@@ -215,6 +218,9 @@ export function Home({ onOpen, busy }: { onOpen: (b: WorldBundle, isNew: boolean
             <span>Earth Vision</span>
           </div>
           <div className="grow" />
+          <button className="icon-btn" onClick={() => openAISettings('key')} title="Settings: Claude API key, model, prompt">
+            <Icon name="tune" />
+          </button>
           <button className="btn" onClick={() => fileRef.current?.click()} title="Open an A+ World Map Editor .map file (or drop it anywhere)">
             <Icon name="upload" size={15} /> Open .map
           </button>

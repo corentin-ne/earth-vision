@@ -25,6 +25,11 @@ import { copyText } from '../world/lists';
 import { Section } from './common';
 import { Icon } from './icons';
 import { Window } from './Windows';
+import { useHasKey, openAISettings, useAI } from '../ai/settings';
+import { sendLoreRequest } from '../ai/lore';
+import { askInChat } from '../ai/chat';
+import { AIError } from '../ai/client';
+import { useRef } from 'react';
 import { LoreField } from './Lore';
 import { fmtArea, fmtCompact, fmtInt } from '../util';
 
@@ -66,24 +71,8 @@ export function useRealEarth(): EarthIndex | null {
 
 // ── Language of the lore ─────────────────────────────────────────────────────
 
-export const LORE_LANGS = ['fr', 'en', 'es', 'de', 'it', 'pt'];
-const LANG_KEY = 'ev-lore-lang';
-
-/** The language lore is written in: the last one picked, else the device's. */
-export function loreLang(): string {
-  const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(LANG_KEY) : null;
-  if (saved && LORE_LANGS.includes(saved)) return saved;
-  const dev = (typeof navigator !== 'undefined' ? navigator.language : 'en').slice(0, 2).toLowerCase();
-  return LORE_LANGS.includes(dev) ? dev : 'en';
-}
-
-function setLoreLang(l: string) {
-  try {
-    localStorage.setItem(LANG_KEY, l);
-  } catch {
-    /* private mode */
-  }
-}
+export { LORE_LANGS, loreLang } from '../ai/lang';
+import { LORE_LANGS, loreLang, setLoreLang } from '../ai/lang';
 
 /** Everything the facts need, from the world as it is now. */
 export function makeCtx(earth: EarthIndex | null, lang: string): Ctx {
@@ -190,9 +179,12 @@ export function PremiseSection() {
     <Section
       title="Premise of the world"
       right={
-        <button className="link" onClick={() => openClaude()} title="Write lore with Claude">
-          <Icon name="sparkle" size={13} /> Claude
-        </button>
+        <span className="row-gap">
+          <PremiseAsk />
+          <button className="link" onClick={() => openClaude()} title="Write lore with Claude">
+            <Icon name="sparkle" size={13} /> Claude
+          </button>
+        </span>
       }
     >
       <LoreField
@@ -201,6 +193,27 @@ export function PremiseSection() {
         onCommit={(v) => commit('Edit premise', { bible: v.trim() })}
       />
     </Section>
+  );
+}
+
+function PremiseAsk() {
+  const ok = useHasKey();
+  const has = useWorld((s) => !!s.doc?.bible?.trim());
+  if (!ok) return null;
+  return (
+    <button
+      className="link"
+      title="Let Claude write or improve the premise from the map"
+      onClick={() =>
+        askInChat(
+          has
+            ? 'Read the premise and the map, then improve the premise: keep its ideas, make it richer and more precise (point of divergence, key dates, the rules of this world, what is still open). Write it with write_lore (kind world, replace) and tell me what you changed.'
+            : 'Read the map (list_countries, and get_country for the largest few), then write a premise for this world with write_lore (kind world): the point of divergence from our history, the key dates since, and the rules this world follows. Tell me the idea in a few lines.',
+        )
+      }
+    >
+      <Icon name="quill" size={13} /> {has ? 'Improve' : 'Write it'}
+    </button>
   );
 }
 
@@ -278,11 +291,63 @@ function ClaudeDialog({ start, touched, change, onClose }: { start?: string; tou
 
   const copy = async () => {
     if (!batch) return;
-    const text = lorePrompt(makeCtx(earth, lang), batch, { lang, change: scope === 'changed' ? change : undefined });
+    const text = requestFor(batch);
     const ok = await copyText(text);
     setCopied(ok);
     setShown(ok ? null : text);
     if (ok) toast('Request copied: paste it into Claude', 'ok');
+  };
+
+  const ok = useHasKey();
+  const [sending, setSending] = useState<'one' | 'all' | null>(null);
+  const [auto, setAuto] = useState<{ done: number; written: number } | null>(null);
+  const stopRef = useRef<AbortController | null>(null);
+  const requestFor = (b: LoreTarget[]) => lorePrompt(makeCtx(earth, lang), b, { lang, change: scope === 'changed' ? change : undefined, parts: useAI.getState().parts });
+  const send = async () => {
+    if (!batch) return;
+    setSending('one');
+    stopRef.current = new AbortController();
+    try {
+      const a = await sendLoreRequest(requestFor(batch), (all) => setAnswer(all), stopRef.current.signal);
+      setAnswer(a);
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') toast(e instanceof AIError ? e.message : String(e), 'error');
+    } finally {
+      setSending(null);
+    }
+  };
+  /** Every request in turn, each answer written as it comes: walk away and come back to a written world. */
+  const runAll = async () => {
+    setSending('all');
+    stopRef.current = new AbortController();
+    const queue = batches.slice(step);
+    let done = 0;
+    let written = 0;
+    setAuto({ done, written });
+    try {
+      while (queue.length) {
+        const b = queue.shift()!;
+        const a = await sendLoreRequest(requestFor(b), (all) => setAnswer(all), stopRef.current.signal);
+        const now = useWorld.getState().doc!;
+        const { blocks } = parseLoreAnswer(a, now.settings.fields);
+        const p = planLore(now, blocks, mode);
+        const n = p.changes.filter((c) => c.status !== 'unchanged').length;
+        if (n) commit(`Lore from Claude (${n})`, p.patch);
+        written += n;
+        done++;
+        // What the answer left out is asked again once.
+        const miss = missingTargets(now, b, p);
+        if (miss.length && miss.length < b.length) queue.unshift(miss);
+        setAuto({ done, written });
+        setStep((x) => x + 1);
+        setAnswer('');
+      }
+      toast(`${written} articles written by Claude`, 'ok');
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') toast(e instanceof AIError ? e.message : String(e), 'error');
+    } finally {
+      setSending(null);
+    }
   };
 
   const apply = () => {
@@ -391,12 +456,39 @@ function ClaudeDialog({ start, touched, change, onClose }: { start?: string; tou
               <a className="btn ghost" href="https://claude.ai/new" target="_blank" rel="noreferrer">
                 Open Claude
               </a>
+              {ok ? (
+                sending ? (
+                  <button className="btn" onClick={() => stopRef.current?.abort()}>
+                    <Icon name="pause" size={15} /> Stop
+                  </button>
+                ) : (
+                  <>
+                    <button className="btn primary" onClick={send} title="Send this request to Claude with your API key: the answer fills in below">
+                      <Icon name="sparkle" size={15} /> Send to Claude
+                    </button>
+                    {batches.length - step > 1 && (
+                      <button className="btn" onClick={runAll} title="Send every request in turn and write each answer as it comes">
+                        <Icon name="play" size={15} /> Write all {batches.length - step}
+                      </button>
+                    )}
+                  </>
+                )
+              ) : (
+                <button className="btn ghost" onClick={() => openAISettings('key')} title="With your own API key, requests are sent for you">
+                  <Icon name="sparkle" size={15} /> Use my API key
+                </button>
+              )}
               {step + 1 < batches.length && (
                 <button className="btn ghost" onClick={() => setStep(step + 1)} title="Leave this one for later">
                   Skip
                 </button>
               )}
             </div>
+            {auto && sending === 'all' && (
+              <p className="callout ok">
+                <Icon name="clock" size={14} /> Writing request {step + 1} of {batches.length}… {auto.written} articles written so far.
+              </p>
+            )}
             {shown && <textarea className="claude-shown" readOnly value={shown} rows={6} onFocus={(e) => e.target.select()} />}
           </div>
 

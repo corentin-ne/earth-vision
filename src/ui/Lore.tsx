@@ -1,4 +1,6 @@
 import { Fragment, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AILoreBar } from './AILoreBar';
+import type { LoreTarget } from '../world/claudeLore';
 import type { WorldDoc } from '../types';
 import { useWorld, select, countryBounds } from '../world/store';
 import { mapCtl } from '../map/controller';
@@ -111,10 +113,13 @@ export function LoreField({
   onCommit,
   placeholder = 'History, culture, lore…',
   sections,
+  ai,
 }: {
   value: string;
   onCommit: (v: string) => void;
   placeholder?: string;
+  /** What the lore is about: shows the Claude buttons (write, expand, rewrite…). */
+  ai?: LoreTarget;
   /** Usual section names, offered as one-tap headings while editing ("## Origins"). */
   sections?: string[];
 }) {
@@ -178,6 +183,7 @@ export function LoreField({
             <Icon name="edit" size={12} /> Edit
           </button>
         )}
+        {ai && <AILoreBar target={ai} empty={!value.trim()} />}
       </div>
     );
   const have = new Set(splitSections(v).map((x) => x.head && norm(x.head)));

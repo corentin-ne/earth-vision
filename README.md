@@ -94,6 +94,18 @@ their code is kept under [`legacy/`](legacy/).
   countries and divisions under it), the land of its real counterpart that others hold here, and every
   border with the regions on each side and the real place each one is. A region's page names the real
   division under it. Works for any world drawn over the real Earth, offline.
+- **Claude, with your own API key** (Settings, the ⚙ on the home screen or the World menu): paste a
+  Claude Platform key (kept on the device only) and pick the model. Then:
+  - **Chat with Claude** beside the map (`I`): it reads the world and changes anything — lore and the
+    shared history of several countries, borders, new countries, flags (it can draw them in SVG), coats
+    of arms, provinces, occupations, roads / fronts / pins, cities, city plans (real quarters and towns
+    from OpenStreetMap, or drawn) and transit (real lines brought in, or invented), timeline chapters,
+    proposals to review. Each answer is one undo step.
+  - **One-tap lore** under every country, region and city: write, expand, rewrite, shorten, darker,
+    add a legend, and *Harmonise* (the neighbours' lore made to agree).
+  - The lore window **sends** requests itself, or writes every batch in turn.
+  - **The prompt is editable part by part** (Settings → Prompt): tone, style, history, geography,
+    shared history, your own rules; switch parts off, reorder, preview.
 - **Write lore with Claude** (Lore tab, World menu): Earth Vision writes a request with all of that,
   the world's **premise** (World panel) and the lore already written next door; paste it into Claude,
   paste the answer back. The answer comes in blocks (`=== COUNTRY FRA | France`, details as

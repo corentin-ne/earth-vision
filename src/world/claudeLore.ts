@@ -9,6 +9,7 @@
 // kept and the rest asked for again.
 import type { Patch, WorldDoc } from '../types';
 import { cityFacts, countryFacts, countryFactsText, listNames, regionFacts, regionLabel, type Ctx } from './dossier';
+import { buildParts, DEFAULT_PARTS, type PromptPart } from '../ai/prompt';
 
 export type LoreTarget = { kind: 'country'; cid: string } | { kind: 'region'; id: number } | { kind: 'city'; id: number };
 
@@ -187,6 +188,10 @@ export interface PromptOpts {
   includeCountryLore?: boolean;
   /** A change just made to the map (a proposal accepted): the lore is rewritten to agree with it. */
   change?: string;
+  /** The parts of the prompt (Settings → Prompt); the defaults when absent. */
+  parts?: PromptPart[];
+  /** A wish of the user for this request ("more about the navy", "darker tone"). */
+  wish?: string;
 }
 
 function excerpt(text: string, max = 1500): string {
@@ -223,8 +228,7 @@ export function lorePrompt(ctx: Ctx, batch: LoreTarget[], opts: PromptOpts): str
   const bible = doc.bible?.trim();
   const L: string[] = [];
 
-  L.push(`You are helping me write the lore of my world "${doc.meta.title}", an alternate-history map of the Earth (${nCountries} countries) made in Earth Vision.`);
-  L.push(`Write in ${lang}.`);
+  L.push(buildParts(opts.parts ?? DEFAULT_PARTS, 'lore', { world: doc.meta.title, lang, countries: nCountries, sections: `${secs.slice(0, 5).join(', ')} (add "## ${secs[5]}" if there is something worth saying)` }));
   L.push('');
   L.push('# The premise of this world (canon: everything you write must agree with it)');
   L.push(bible ? quote(bible) : '> (Not written yet. Work it out from the map below, and start your answer with a WORLD block that proposes one: what changed in history, and the rules the world follows.)');
@@ -237,18 +241,15 @@ export function lorePrompt(ctx: Ctx, batch: LoreTarget[], opts: PromptOpts): str
     L.push('Rewrite the whole article of each country below so it agrees with the map as it is now: tell how this change came about in the history of this world, and fix anything the old article says that no longer holds (borders, regions, capital, neighbours). Keep everything else the old article says.');
     L.push('');
   }
-  L.push('# What to write');
-  if (countries.length)
-    L.push(
-      `- For each country (${countries.length}): an encyclopedia article of about 150 words for a tiny country up to 400 for a large one, in sections that start with "## ": ${secs.slice(0, 5).join(', ')} (add "## ${secs[5]}" if there is something worth saying).`,
-    );
-  if (regions.length) L.push(`- For each region (${regions.length}): 40 to 90 words — what it is like, its people, how it came to belong to its country.`);
-  if (cities.length) L.push(`- For each city (${cities.length}): 40 to 90 words — what it is known for, its place in its country.`);
-  L.push('- Explain why borders lie where they do. The dossier lists, for every border, the regions on each side and the real place each one is ([in brackets]): use the real geography there — rivers, mountain crests, coasts, straits, deserts, marshes, forests, plateaus, watersheds — and the history of this world.');
-  L.push('- Countries asked for together share one history: when land went from one to another (see "Land of the real … held by others"), tell the same story from both sides.');
-  L.push('- Stick to the map: names, capitals, sizes, alliances, overlords and borders are as the dossier says. Do not invent countries.');
-  L.push('- Existing lore is canon: keep its facts (you may expand on them). So is the lore of the neighbours already written, quoted after the dossier.');
-  L.push('- Link names with [[Name]]: countries, regions and cities named in this request, written exactly as here.');
+  if (opts.wish?.trim()) {
+    L.push('# What I would like this time');
+    L.push(quote(opts.wish));
+    L.push('');
+  }
+  L.push('# What to write now');
+  if (countries.length) L.push(`- ${countries.length} ${countries.length > 1 ? 'country articles' : 'country article'}.`);
+  if (regions.length) L.push(`- ${regions.length} ${regions.length > 1 ? 'regions' : 'region'}.`);
+  if (cities.length) L.push(`- ${cities.length} ${cities.length > 1 ? 'cities' : 'city'}.`);
   L.push('');
   L.push('# Answer format (important: my app reads your answer automatically)');
   L.push('Answer with a single code block (```) holding only blocks like these, nothing before or after:');

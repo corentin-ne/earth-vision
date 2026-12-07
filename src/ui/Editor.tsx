@@ -50,6 +50,10 @@ import { ClaudeWindow, openClaude } from './LoreTools';
 import { EncyclopediaWindow } from './Encyclopedia';
 import { ProposalsWindow, openProposals } from './Proposals';
 import { guessCulture } from '../world/cultures';
+import { AIChatPanel } from './AIChat';
+import { AISettingsWindow } from './AISettings';
+import { useChat, openChat } from '../ai/chat';
+import { useAI, openAISettings, useHasKey } from '../ai/settings';
 
 export function Editor({ onHome }: { onHome: () => void }) {
   useShortcuts();
@@ -100,6 +104,8 @@ export function Editor({ onHome }: { onHome: () => void }) {
       <EncyclopediaWindow />
       <ProposalsWindow />
       <ClaudeWindow />
+      <AISettingsWindow />
+      {!zen && <AIChatPanel />}
       <FlagGallery />
       <FlagLightbox />
       <FlagMaker />
@@ -424,6 +430,7 @@ function TopBar({ onHome }: { onHome: () => void }) {
       </button>
       <div className="sep" />
       <Search />
+      <ChatButton />
       <div className="menu-wrap hide-phone" ref={toolsRef}>
         <button className={'icon-btn' + (tools ? ' on' : '')} onClick={() => setTools(!tools)} title="World: statistics, flags, find & replace, repairs…">
           <Icon name="menu" />
@@ -443,8 +450,12 @@ function TopBar({ onHome }: { onHome: () => void }) {
               <Icon name="book" size={15} /> <span className="grow">Encyclopedia</span>
               <kbd>E</kbd>
             </button>
+            <button onClick={tool(() => openChat(!useChat.getState().open))}>
+              <Icon name="sparkle" size={15} /> <span className="grow">Chat with Claude</span>
+              <kbd>I</kbd>
+            </button>
             <button onClick={tool(() => openClaude(useWorld.getState().selection.cid ?? undefined))}>
-              <Icon name="sparkle" size={15} /> <span className="grow">Write lore with Claude</span>
+              <Icon name="quill" size={15} /> <span className="grow">Write lore in batches</span>
             </button>
             <button onClick={tool(() => openProposals())}>
               <Icon name="list" size={15} /> <span className="grow">Proposals</span>
@@ -465,6 +476,10 @@ function TopBar({ onHome }: { onHome: () => void }) {
             <button onClick={tool(() => useWorld.setState({ advancedOpen: true }))}>
               <Icon name="heal" size={15} /> <span className="grow">Repair & automate</span>
               <kbd>A</kbd>
+            </button>
+            <div className="menu-label">Settings</div>
+            <button onClick={tool(() => openAISettings('key'))}>
+              <Icon name="tune" size={15} /> <span className="grow">Claude: API key, model, prompt</span>
             </button>
             <div className="menu-label hide-phone">Help</div>
             <button className="hide-phone" onClick={tool(() => useWorld.setState({ help: true }))}>
@@ -627,6 +642,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
       ['S', 'Statistics'],
       ['F', 'Flags of the world'],
       ['E', 'Encyclopedia'],
+      ['I', 'Chat with Claude'],
       ['R', 'Visit a random country'],
       ['Ctrl + H', 'Find & replace'],
       ['A', 'Repair & automate'],
@@ -1065,6 +1081,22 @@ function DesktopToolDock() {
   );
 }
 
+/** Opens the chat with Claude (or asks for a key first). */
+function ChatButton() {
+  const open = useChat((s) => s.open);
+  const busy = useChat((s) => s.busy);
+  const ok = useHasKey();
+  return (
+    <button
+      className={'icon-btn ai-btn' + (open ? ' on' : '') + (busy ? ' busy' : '')}
+      onClick={() => openChat(!open)}
+      title={ok ? 'Chat with Claude: write lore, change the map (I)' : 'Chat with Claude — add your API key first'}
+    >
+      <Icon name="sparkle" />
+    </button>
+  );
+}
+
 /** How many proposals wait for a decision. */
 function ProposalCount() {
   const n = useWorld((s) => s.doc?.proposals?.items.filter((p) => !p.status).length ?? 0);
@@ -1080,7 +1112,9 @@ const PHONE_MORE: [string, { id: string; label: string; icon: IconName; run: () 
       { id: 'flags', label: 'Flags', icon: 'flag', run: () => useWorld.setState({ galleryOpen: true }) },
       { id: 'names', label: 'Names', icon: 'quill', run: () => useWorld.setState({ namesOpen: true }) },
       { id: 'encyclopedia', label: 'Encyclopedia', icon: 'book', run: () => useWorld.setState({ encyclopedia: useWorld.getState().selection.cid ?? '' }) },
-      { id: 'claude', label: 'Lore with Claude', icon: 'sparkle', run: () => openClaude(useWorld.getState().selection.cid ?? undefined) },
+      { id: 'chat', label: 'Chat with Claude', icon: 'sparkle', run: () => openChat(true) },
+      { id: 'claude', label: 'Lore in batches', icon: 'quill', run: () => openClaude(useWorld.getState().selection.cid ?? undefined) },
+      { id: 'aisettings', label: 'Claude settings', icon: 'tune', run: () => openAISettings('key') },
       { id: 'proposals', label: 'Proposals', icon: 'list', run: () => openProposals() },
       { id: 'random', label: 'Random country', icon: 'dice', run: () => surprise() },
     ],
@@ -1948,6 +1982,8 @@ export function useShortcuts() {
         else if (k === 'g') useWorld.setState((s) => ({ globe: !s.globe }));
         else if (k === 'l') useWorld.setState((s) => ({ layersOpen: !s.layersOpen }));
         else if (k === 'r' && useWorld.getState().doc) surprise();
+        else if (k === 'i' && useWorld.getState().doc) openChat(!useChat.getState().open);
+        else if (k === 'escape' && useAI.getState().settingsOpen) useAI.setState({ settingsOpen: false });
         else if (k === 'a' && useWorld.getState().doc) useWorld.setState((s) => ({ advancedOpen: !s.advancedOpen }));
         else if (k === 'f' && useWorld.getState().doc) useWorld.setState((s) => ({ galleryOpen: !s.galleryOpen }));
         else if (k === 'e' && useWorld.getState().doc) useWorld.setState((s) => ({ encyclopedia: s.encyclopedia === null ? s.selection.cid ?? '' : null }));

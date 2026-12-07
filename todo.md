@@ -68,6 +68,13 @@
 - [x] Grow a city commune by commune on the map; real lines picked one by one (buses on demand); stations dragged; old city views dropped from saves
 - [x] Phones: bottom bar fits 320 px, map buttons at the top right, grouped More sheet with Save & share, sheets dragged up or down, wide search results, Undo in toasts
 
+## Done (2.36)
+- [x] Settings → Claude: own API key (kept on the device), model choice, usage & cost counter
+- [x] The prompt in editable parts (warmer, far more detailed by default): edit, reorder, switch off, add your own, preview
+- [x] Chat with Claude beside the map (I): reads the world and changes everything — lore, borders, countries, flags (it draws SVG), arms, provinces, occupations, roads / fronts / pins, cities, city plans (real quarters and towns from OpenStreetMap, or drawn), transit (real lines brought in, or invented), figures, timeline chapters, proposals to review; one undo per answer
+- [x] One-tap lore on every country, region and city: write, expand, rewrite, shorten, darker, legend, harmonise shared history
+- [x] Lore window sends requests directly, or writes every batch on its own
+
 ## Next
 - [ ] Wars & events: front lines and battles tied to dates on the timeline
 - [ ] Relief at zoom 6 (would need a finer source than Natural Earth)
